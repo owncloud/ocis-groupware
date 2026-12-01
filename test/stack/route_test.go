@@ -99,7 +99,7 @@ func TestOCISProxyRoute(t *testing.T) {
 		t.Fatalf("the new calendar %s is not listed: %+v", cal, calendars)
 	}
 	path := cal + "proxied.ics"
-	written, err := c.PutCalendarObject(ctx, path, decodeCal(t, utcEvent("proxied", "20260302T090000Z", "Proxied")))
+	written, err := c.PutCalendarObject(ctx, path, decodeCal(t, utcEvent("proxied", "20260302T090000Z", "Proxied")), nil)
 	if err != nil {
 		t.Fatalf("PutCalendarObject: %v", err)
 	}
@@ -123,7 +123,7 @@ func TestOCISProxyRoute(t *testing.T) {
 		t.Errorf("REPORT %s = %d (WWW-Authenticate %q), want oCIS's 401", cal, status, h.Get("WWW-Authenticate"))
 	}
 
-	if err := c.RemoveAll(ctx, path); err != nil {
+	if err := c.RemoveAll(ctx, path, nil); err != nil {
 		t.Fatalf("RemoveAll %s: %v", path, err)
 	}
 	if _, err := c.GetCalendarObject(ctx, path); err == nil {

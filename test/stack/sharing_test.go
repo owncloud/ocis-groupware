@@ -139,7 +139,7 @@ func TestShareCalendarBetweenUsers(t *testing.T) {
 		t.Fatalf("marie's shared calendar is at %q, want one below %sshared-", shared, home)
 	}
 	ec := calClient(t, einstein.basic())
-	if _, err := ec.PutCalendarObject(ctx, cal+"lunch.ics", decodeCal(t, utcEvent("share-1", "20261110T120000Z", "Lunch"))); err != nil {
+	if _, err := ec.PutCalendarObject(ctx, cal+"lunch.ics", decodeCal(t, utcEvent("share-1", "20261110T120000Z", "Lunch")), nil); err != nil {
 		t.Fatalf("einstein writes an event: %v", err)
 	}
 	got, err := mc.GetCalendarObject(ctx, shared+"lunch.ics")
