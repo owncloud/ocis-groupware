@@ -143,7 +143,7 @@ func TestBearerEqualsBasic(t *testing.T) {
 	card.SetValue(vcard.FieldVersion, "4.0")
 	card.SetValue(vcard.FieldUID, "same-account")
 	card.SetValue(vcard.FieldFormattedName, "Written with a token")
-	written, err := bearer.PutAddressObject(ctx, path, card, nil)
+	written, err := bearer.PutAddressObject(ctx, path, card)
 	if err != nil {
 		t.Fatalf("PutAddressObject with the bearer token: %v", err)
 	}
@@ -230,7 +230,7 @@ func TestCardDAV(t *testing.T) {
 	}
 	etags := map[string]string{}
 	for p, card := range cards {
-		ao, err := c.PutAddressObject(ctx, p, card, nil)
+		ao, err := c.PutAddressObject(ctx, p, card)
 		if err != nil {
 			t.Fatalf("PutAddressObject %s: %v", p, err)
 		}
@@ -271,10 +271,10 @@ func TestCardDAV(t *testing.T) {
 	}
 
 	edited := testCard("uid-ada", "Ada King")
-	if _, err := c.PutAddressObject(ctx, book+"ada.vcf", edited, nil); err != nil {
+	if _, err := c.PutAddressObject(ctx, book+"ada.vcf", edited); err != nil {
 		t.Fatalf("PutAddressObject (edit): %v", err)
 	}
-	if err := c.RemoveAll(ctx, book+"alan.vcf", nil); err != nil {
+	if err := c.RemoveAll(ctx, book+"alan.vcf"); err != nil {
 		t.Fatalf("RemoveAll: %v", err)
 	}
 	next, err := c.SyncCollection(ctx, book, &carddav.SyncQuery{DataRequest: carddav.AddressDataRequest{AllProp: true}, SyncToken: first.SyncToken})
@@ -288,7 +288,7 @@ func TestCardDAV(t *testing.T) {
 		t.Errorf("delta sync etag = %q, want a new one (was %q)", next.Updated[0].ETag, etags[book+"ada.vcf"])
 	}
 
-	if err := c.RemoveAll(ctx, book, nil); err != nil {
+	if err := c.RemoveAll(ctx, book); err != nil {
 		t.Fatalf("RemoveAll %s: %v", book, err)
 	}
 	books, err = c.FindAddressBooks(ctx, home)
@@ -473,7 +473,7 @@ func TestCalDAV(t *testing.T) {
 	}
 	etags := map[string]string{}
 	for p, data := range events {
-		co, err := c.PutCalendarObject(ctx, p, decodeCal(t, data), nil)
+		co, err := c.PutCalendarObject(ctx, p, decodeCal(t, data))
 		if err != nil {
 			t.Fatalf("PutCalendarObject %s: %v", p, err)
 		}
@@ -514,10 +514,10 @@ func TestCalDAV(t *testing.T) {
 	if !slices.Equal(first.updated, []string{work + "lunch.ics", work + "weekly.ics"}) || len(first.deleted) != 0 || first.token == "" {
 		t.Fatalf("initial sync = %+v", first)
 	}
-	if _, err := c.PutCalendarObject(ctx, work+"dinner.ics", decodeCal(t, utcEvent("dinner-1", "20261110T180000Z", "Dinner")), nil); err != nil {
+	if _, err := c.PutCalendarObject(ctx, work+"dinner.ics", decodeCal(t, utcEvent("dinner-1", "20261110T180000Z", "Dinner"))); err != nil {
 		t.Fatalf("PutCalendarObject: %v", err)
 	}
-	if err := c.RemoveAll(ctx, work+"weekly.ics", nil); err != nil {
+	if err := c.RemoveAll(ctx, work+"weekly.ics"); err != nil {
 		t.Fatalf("RemoveAll: %v", err)
 	}
 	next := calSync(t, ctx, a, work, first.token)
