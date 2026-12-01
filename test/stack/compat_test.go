@@ -97,7 +97,7 @@ func TestCompatClassicHrefs(t *testing.T) {
 	// A card written at the classic path is the same card at the /dav path.
 	card := compatBooks + "contacts/compat-" + randomString(t)[:8] + ".vcf"
 	t.Cleanup(func() { deleteCollection(t, a, card) })
-	if _, err := cc.PutAddressObject(ctx, card, testCard("uid-compat", "Compat Check")); err != nil {
+	if _, err := cc.PutAddressObject(ctx, card, testCard("uid-compat", "Compat Check"), nil); err != nil {
 		t.Fatalf("PutAddressObject: %v", err)
 	}
 	flat := cardClient(t, a.basic())
