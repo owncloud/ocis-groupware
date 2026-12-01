@@ -9,4 +9,4 @@ permissions:
 
 jobs:
   validate:
-    uses: owncloud/reusable-workflows/.github/workflows/semantic-git-message.yml@9e0a5c009530ac86aa92a1d170c3a8815c796862 # main
+    uses: owncloud/reusable-workflows/.github/workflows/semantic-git-message.yml@12e678ff7fd73cb8ed9aa9564b96ef67c757ad86 # main
