@@ -6,12 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/LukasHirt/groupkit/ical"
 	"github.com/LukasHirt/groupkit/store"
-	"github.com/LukasHirt/groupkit/vcard"
 
 	"github.com/owncloud/ocis-groupware/internal/migrate/source"
 	"github.com/owncloud/ocis-groupware/internal/principals"
@@ -37,7 +36,8 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []source.Ca
 		return nil
 	}
 	rep.OCISID = ocisID
-	owner, created, reason, err := r.principalFor(ctx, r.users[login], ocisID)
+	u := r.users[login]
+	owner, created, reason, err := r.principalFor(ctx, u, ocisID)
 	if err != nil {
 		return fmt.Errorf("migrate: user %s: %w", login, err)
 	}
@@ -76,12 +76,6 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []source.Ca
 		ref := store.CollectionRef{Owner: owner, Kind: store.KindCalendar, Name: c.URI}
 		cr, tg, err := r.copyCollection(ctx, ref, props, func(yield func(string, []byte) error) error {
 			return r.cfg.Source.CalendarObjects(ctx, c.ID, func(o source.Object) error { return yield(o.URI, o.Data) })
-		}, func(data []byte) (string, string, error) {
-			info, err := ical.Validate(data, []string{"VEVENT"})
-			if errors.Is(err, ical.ErrUnsupportedComponent) {
-				return "", "not an event", nil
-			}
-			return info.UID, "", err
 		})
 		if err != nil {
 			return err
@@ -99,9 +93,6 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []source.Ca
 		ref := store.CollectionRef{Owner: owner, Kind: store.KindAddressBook, Name: b.URI}
 		cr, tg, err := r.copyCollection(ctx, ref, props, func(yield func(string, []byte) error) error {
 			return r.cfg.Source.Cards(ctx, b.ID, func(c source.Card) error { return yield(c.URI, c.Data) })
-		}, func(data []byte) (string, string, error) {
-			uid, err := vcard.Validate(data)
-			return uid, "", err
 		})
 		if err != nil {
 			return err
@@ -144,18 +135,45 @@ func (r *runner) reportTaskList(ctx context.Context, c source.Calendar) error {
 	return nil
 }
 
-// principalFor finds or creates the principal the user's data goes to. A
-// user who signed in to the service already is found by oCIS id, so the data
-// lands next to what they have. reason is set, and nothing is done, when the
-// user cannot be migrated, such as when an earlier run brought another user
+// principalFor finds or creates the principal the user's data goes to, see
+// PrincipalFor. reason is also set when an earlier run brought another user
 // of the same source to the principal.
 func (r *runner) principalFor(ctx context.Context, u source.User, ocisID string) (owner string, created bool, reason string, err error) {
-	reg := r.cfg.Registry
+	found := principalOf(ctx, r.cfg.Registry, ocisID)
+	if found != "" {
+		// mapIDs left out users whose principal holds another user's data;
+		// this is the same check, kept next to the write it protects.
+		if reason, err := r.migratedElsewhere(found, u.ID); err != nil || reason != "" {
+			return "", false, reason, err
+		}
+	}
+	return principalForFound(ctx, r.cfg.Registry, found, u.ID, u.DisplayName, ocisID, r.cfg.DryRun, r.cfg.Now())
+}
+
+// PrincipalFor finds or creates the principal the data of a user goes to. A
+// user who signed in to the service already is found by oCIS id, so the data
+// lands next to what they have. Otherwise a principal named OwnerPrefix plus
+// the oCIS id is created with the username and display name given, which the
+// user's first sign-in binds. reason is set, and nothing is done, when the
+// user cannot be given data, such as a disabled user. With dryRun nothing is
+// created and the owner and created say what would be. now is recorded as the
+// last confirmation of the user's identity.
+func PrincipalFor(ctx context.Context, reg *principals.Registry, username, displayName, ocisID string,
+	dryRun bool, now time.Time) (owner string, created bool, reason string, err error) {
+
+	return principalForFound(ctx, reg, principalOf(ctx, reg, ocisID), username, displayName, ocisID, dryRun, now)
+}
+
+// principalForFound is PrincipalFor with the result of principalOf for the
+// oCIS id looked up already, so a caller that checks the principal first
+// does not look it up twice.
+func principalForFound(ctx context.Context, reg *principals.Registry, found, username, displayName, ocisID string,
+	dryRun bool, now time.Time) (owner string, created bool, reason string, err error) {
+
 	candidate := OwnerPrefix + ocisID
 	// The principal gets no groups. A membership in the source, mapped by name, is
 	// not evidence that the user is in the oCIS group; the first sign-in
 	// brings the real ones.
-	found := r.principalOf(ctx, ocisID)
 	if found != "" {
 		p, err := reg.Get(found)
 		if err != nil {
@@ -164,24 +182,19 @@ func (r *runner) principalFor(ctx context.Context, u source.User, ocisID string)
 		if p.Disabled {
 			return "", false, "the user is disabled in the service", nil
 		}
-		// mapIDs left out users whose principal holds another user's data;
-		// this is the same check, kept next to the write it protects.
-		if reason, err := r.migratedElsewhere(found, u.ID); err != nil || reason != "" {
-			return "", false, reason, err
-		}
 		return found, false, "", nil
 	}
-	if holder, ok := reg.LookupUsername(u.ID); ok {
-		return "", false, fmt.Sprintf("the name %q belongs to another user of the service (owner %s)", u.ID, holder), nil
+	if holder, ok := reg.LookupUsername(username); ok {
+		return "", false, fmt.Sprintf("the name %q belongs to another user of the service (owner %s)", username, holder), nil
 	}
-	if r.cfg.DryRun {
+	if dryRun {
 		return candidate, true, "", nil
 	}
-	name := u.DisplayName
+	name := displayName
 	if name == "" {
-		name = u.ID
+		name = username
 	}
-	_, created, err = reg.Import(ctx, candidate, u.ID, name, principals.Identity{OCISID: ocisID, At: r.cfg.Now()})
+	_, created, err = reg.Import(ctx, candidate, username, name, principals.Identity{OCISID: ocisID, At: now})
 	switch {
 	case errors.Is(err, principals.ErrUsernameTaken):
 		return "", false, err.Error(), nil
@@ -194,8 +207,7 @@ func (r *runner) principalFor(ctx context.Context, u source.User, ocisID string)
 // principalOf returns the owner of the principal of the oCIS user, or "" if
 // the service has none yet. A user who signed in has their own owner, found
 // by the oCIS id of the identity snapshot.
-func (r *runner) principalOf(ctx context.Context, ocisID string) string {
-	reg := r.cfg.Registry
+func principalOf(ctx context.Context, reg *principals.Registry, ocisID string) string {
 	if _, err := reg.Get(OwnerPrefix + ocisID); err == nil {
 		return OwnerPrefix + ocisID
 	}
@@ -220,26 +232,15 @@ func (r *runner) migratedElsewhere(owner, login string) (string, error) {
 }
 
 // copyCollection creates the collection if it is missing and copies the
-// objects that are not there yet. read yields the source objects and check
-// validates one the way the DAV engine does: it returns the UID, a reason to
-// skip the object, or an error for an object that is not valid.
+// objects that are not there yet. read yields the source objects.
 func (r *runner) copyCollection(ctx context.Context, ref store.CollectionRef, props store.Props,
-	read func(yield func(name string, data []byte) error) error,
-	check func(data []byte) (uid, skip string, err error)) (CollectionReport, target, error) {
+	read func(yield func(name string, data []byte) error) error) (CollectionReport, target, error) {
 
 	rep := CollectionReport{Name: ref.Name, DisplayName: props.DisplayName}
-	have := map[string]string{}
 	coll, err := r.cfg.Store.GetCollection(ctx, ref)
 	switch {
 	case err == nil:
 		rep.Status = StatusExisting
-		objs, err := r.cfg.Store.ListObjects(ctx, ref, store.ListOptions{})
-		if err != nil {
-			return rep, target{}, fmt.Errorf("migrate: list %s/%s: %w", ref.Owner, ref.Name, err)
-		}
-		for _, o := range objs {
-			have[o.Name] = o.ETag
-		}
 	case errors.Is(err, store.ErrNotFound):
 		rep.Status = StatusCreated
 		if !r.cfg.DryRun {
@@ -256,57 +257,22 @@ func (r *runner) copyCollection(ctx context.Context, ref store.CollectionRef, pr
 		return rep, target{}, fmt.Errorf("migrate: look up %s/%s: %w", ref.Owner, ref.Name, err)
 	}
 
-	problem := func(name, why string) {
-		if len(rep.Problems) < maxProblems {
-			rep.Problems = append(rep.Problems, fmt.Sprintf("%s: %s", name, why))
-		} else if len(rep.Problems) == maxProblems {
-			rep.Problems = append(rep.Problems, "more problems are not listed")
-		}
-	}
-	err = read(func(name string, data []byte) error {
-		etag := store.ETag(data)
-		if old, ok := have[name]; ok {
-			if old == etag {
-				rep.Objects.Unchanged++
-			} else {
-				rep.Objects.Different++
+	// WriteObjects stops the sequence on a store fault, which read sees as
+	// errStop and the fault itself is the cause.
+	var readErr error
+	objs := func(yield func(string, []byte) bool) {
+		readErr = read(func(name string, data []byte) error {
+			if !yield(name, data) {
+				return errStop
 			}
 			return nil
-		}
-		uid, skip, err := check(data)
-		switch {
-		case err != nil:
-			rep.Objects.Failed++
-			problem(name, err.Error())
-			return nil
-		case skip != "":
-			rep.Objects.Skipped++
-			problem(name, skip)
-			return nil
-		}
-		if r.cfg.DryRun {
-			rep.Objects.Added++
-			return nil
-		}
-		_, err = r.cfg.Store.PutObject(ctx, ref, name, data, store.PutOptions{IfNoneMatch: true, UID: uid})
-		var conflict *store.ConflictError
-		if errors.As(err, &conflict) {
-			// Two objects with one UID: keep both, the second without an
-			// entry in the UID index.
-			problem(name, fmt.Sprintf("uid %q is also used by %q; copied anyway", uid, conflict.Name))
-			_, err = r.cfg.Store.PutObject(ctx, ref, name, data, store.PutOptions{IfNoneMatch: true})
-		}
-		switch {
-		case err == nil:
-			rep.Objects.Added++
-		case errors.Is(err, store.ErrInvalidName), errors.Is(err, store.ErrExists):
-			rep.Objects.Failed++
-			problem(name, err.Error())
-		default:
-			return fmt.Errorf("write %s/%s/%s: %w", ref.Owner, ref.Name, name, err)
-		}
-		return nil
-	})
+		})
+	}
+	counts, problems, err := WriteObjects(ctx, r.cfg.Store, ref, objs, r.cfg.DryRun)
+	rep.Objects, rep.Problems = counts, problems
+	if err == nil && !errors.Is(readErr, errStop) {
+		err = readErr
+	}
 	if err != nil {
 		return rep, target{}, fmt.Errorf("migrate: %s/%s: %w", ref.Owner, ref.Name, err)
 	}

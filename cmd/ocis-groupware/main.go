@@ -213,7 +213,10 @@ func run(args []string, stderr io.Writer) error {
 	adminErr := make(chan error, 1)
 	go func() {
 		logger.Info("admin socket listening", "path", cfg.AdminSocket)
-		adminErr <- serveAdmin(adminCtx, adminSocket, cfg.AdminSocket, registry, logger)
+		// The bulk endpoints write through the view the DAV handlers use, so an
+		// import takes the same locks as a client and needs no downtime.
+		adminErr <- serveAdmin(adminCtx, adminSocket, cfg.AdminSocket, registry, logger,
+			admin.WithBulk(admin.Bulk{Store: view, Principals: registry, Directory: graph}))
 	}()
 	err = srv.Run(ctx)
 	stopAdmin()
@@ -233,8 +236,8 @@ func openAdminSocket(path string) (*net.UnixListener, error) {
 
 // serveAdmin serves the admin API on l until ctx is cancelled, then removes
 // the socket file at path.
-func serveAdmin(ctx context.Context, l *net.UnixListener, path string, reg *principals.Registry, logger *slog.Logger) error {
-	err := admin.Serve(ctx, l, reg, logger)
+func serveAdmin(ctx context.Context, l *net.UnixListener, path string, reg *principals.Registry, logger *slog.Logger, opts ...admin.Option) error {
+	err := admin.Serve(ctx, l, reg, logger, opts...)
 	if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		logger.Error("removing the admin socket", "path", path, "error", rmErr)
 	}

@@ -174,9 +174,14 @@ func TestMigrateRadicale(t *testing.T) {
 	}
 	needsReport(t)
 	root := repoRoot(t)
+	// The cleanups: the service restored once, and per storage folder its
+	// container and volume, and two users and a group in oCIS. Only one folder
+	// runs at a time.
+	ctx, cancel := budget(t, restoreBudget+storageCleanup+3*removeBudget)
+	defer cancel()
 	t.Cleanup(func() {
 		// Back to the stack as it was before, with its own data.
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), restoreBudget)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "docker", "compose", "up", "--detach", "--no-deps", "--force-recreate", "ocis-groupware")
 		cmd.Dir = root
@@ -185,13 +190,17 @@ func TestMigrateRadicale(t *testing.T) {
 		}
 	})
 	for _, st := range radicaleStorages {
-		t.Run(st.name, func(t *testing.T) { migrateRadicaleStorage(t, root, st) })
+		if !runStep(t, ctx, st.name, func(t *testing.T) { migrateRadicaleStorage(ctx, t, root, st) }) {
+			break
+		}
 	}
 }
 
-func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
-	defer cancel()
+// storageCleanup is how long removing what one storage folder added to the
+// stack may take.
+const storageCleanup = 2 * time.Minute
+
+func migrateRadicaleStorage(ctx context.Context, t *testing.T, root string, st radicaleStorage) {
 	s := newRadicaleStack(t, root, st)
 	storage := copyStorage(t, filepath.Join(root, "test", "radicale", "storage", st.name))
 
@@ -219,7 +228,7 @@ func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
 	}
 
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), storageCleanup)
 		defer cancel()
 		// A failure is reported, but the other cleanups still run.
 		if out, err := s.compose(ctx, "rm", "--stop", "--force", "ocis-groupware"); err != nil {
@@ -231,7 +240,7 @@ func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
 	})
 	// The service with its empty data volume.
 	s.mustCompose(ctx, t, "up", "--detach", "--no-deps", "--force-recreate", "ocis-groupware")
-	if err := waitForStack(5 * time.Minute); err != nil {
+	if err := waitForStack(within(ctx, 5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -284,18 +293,18 @@ func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
 	}
 
 	s.mustCompose(ctx, t, "up", "--detach", "--no-deps", "ocis-groupware")
-	if err := waitForStack(5 * time.Minute); err != nil {
+	if err := waitForStack(within(ctx, 5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	waitForDAVRoute(t)
+	waitForDAVRoute(ctx, t)
 
 	// Radicale had no app passwords, so the users sign in to oCIS and make
 	// one. That binds the migrated data to their oCIS accounts.
 	alice := signInWithAppPassword(t, "alice", classicPassword)
 	bob := signInWithAppPassword(t, "bob", classicPassword)
 
-	t.Run("alice", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "alice", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		cals := radicaleCalendars(t, ctx, alice)
 		for name, want := range map[string][]string{
 			"Personal": {"Café with Zoë in Köln", "Standup", "Weekly review"},
@@ -315,8 +324,8 @@ func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
 		}
 	})
 
-	t.Run("bob", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "bob", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		cals := radicaleCalendars(t, ctx, bob)
 		if got := radicaleEvents(t, ctx, bob, radicaleFind(t, cals, "Projects")); !slices.Equal(got, []string{"Kickoff"}) {
 			t.Errorf("bob's Projects holds %v, want the kickoff", got)
@@ -351,8 +360,8 @@ func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
 	if !st.shares {
 		return
 	}
-	t.Run("alice sees what bob shared", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "alice sees what bob shared", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		cals := radicaleCalendars(t, ctx, alice)
 		projects := radicaleFindPrefix(t, cals, "Projects")
 		if got := radicaleEvents(t, ctx, alice, projects); !slices.Equal(got, []string{"Kickoff"}) {
@@ -366,8 +375,8 @@ func migrateRadicaleStorage(t *testing.T, root string, st radicaleStorage) {
 		}
 	})
 
-	t.Run("the group sees the calendar read-only", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "the group sees the calendar read-only", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		member := signInWithAppPassword(t, memberUser, memberPassword)
 		work := radicaleFindPrefix(t, radicaleCalendars(t, ctx, member), "Work")
 		if got := radicaleEvents(t, ctx, member, work); !slices.Equal(got, []string{"Design review", "Planning"}) {
@@ -543,16 +552,16 @@ func radicaleCards(t *testing.T, ctx context.Context, a account, book string) in
 // waitForDAVRoute waits until the ingress sends /dav to the new container. The
 // container was replaced, and the ingress learns about it a moment after
 // /healthz answers; until then oCIS answers.
-func waitForDAVRoute(t *testing.T) {
+func waitForDAVRoute(ctx context.Context, t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
+	deadline := time.Now().Add(within(ctx, time.Minute))
 	for {
-		_, headers, _ := do(t, ctxTimeout(t), "PROPFIND", davPrefix, map[string]string{"Depth": "0"}, nil)
+		_, headers, _ := do(t, ctxWithin(t, ctx), "PROPFIND", davPrefix, map[string]string{"Depth": "0"}, nil)
 		if answeredByService(headers) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("/dav still reaches oCIS a minute after the restart: %q", headers.Get("WWW-Authenticate"))
+			t.Fatalf("/dav still reaches oCIS a while after the restart: %q", headers.Get("WWW-Authenticate"))
 		}
 		time.Sleep(time.Second)
 	}

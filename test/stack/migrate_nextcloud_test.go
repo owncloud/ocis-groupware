@@ -214,9 +214,13 @@ func TestMigrateNextcloud(t *testing.T) {
 	}
 	needsCompat(t)
 	root := repoRoot(t)
+	// The cleanups: the service restored once, and per dump its database, its
+	// volumes, and three users and a group in oCIS. Only one dump runs at a time.
+	ctx, cancel := budget(t, restoreBudget+dumpCleanup+4*removeBudget)
+	defer cancel()
 	t.Cleanup(func() {
 		// Back to the stack as it was before, with its own data.
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), restoreBudget)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, "docker", "compose", "up", "--detach", "--no-deps", "--force-recreate", "ocis-groupware")
 		cmd.Dir = root
@@ -225,13 +229,20 @@ func TestMigrateNextcloud(t *testing.T) {
 		}
 	})
 	for _, d := range nextcloudDumps {
-		t.Run(d.name, func(t *testing.T) { migrateNextcloudDump(t, root, d) })
+		if !runStep(t, ctx, d.name, func(t *testing.T) { migrateNextcloudDump(ctx, t, root, d) }) {
+			break
+		}
 	}
 }
 
-func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
-	defer cancel()
+// restoreBudget is how long bringing the service back with its own data may
+// take when a migration test ends.
+const restoreBudget = time.Minute
+
+// dumpCleanup is how long removing what one dump added to the stack may take.
+const dumpCleanup = 2 * time.Minute
+
+func migrateNextcloudDump(ctx context.Context, t *testing.T, root string, d nextcloudDump) {
 	fx := nextcloudFixture(t, root, d)
 	s := newNextcloudStack(t, root, d, fx.Secret)
 	alicePhone := fx.token(t, "alice", "Phone One")
@@ -247,7 +258,7 @@ func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
 	createOCISGroup(t, admin, nextcloudTeam, ocisUserID(t, admin, "carol"))
 
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), dumpCleanup)
 		defer cancel()
 		// A failure is logged, not fatal: the other cleanups still have to run.
 		if d.service != "" {
@@ -269,7 +280,7 @@ func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
 	}
 	// The service with the dump's secret and its empty data volume.
 	s.mustCompose(ctx, t, "up", "--detach", "--no-deps", "--force-recreate", "ocis-groupware")
-	if err := waitForStack(5 * time.Minute); err != nil {
+	if err := waitForStack(within(ctx, 5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -315,16 +326,16 @@ func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
 	}
 
 	s.mustCompose(ctx, t, "up", "--detach", "--no-deps", "ocis-groupware")
-	if err := waitForStack(5 * time.Minute); err != nil {
+	if err := waitForStack(within(ctx, 5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	waitForClassicPaths(t)
+	waitForClassicPaths(ctx, t)
 
 	// An imported app password signs in with Basic, with the secret of the
 	// dump, and the user sees what was in Nextcloud.
 	alice := account{user: "alice", appPassword: alicePhone}
-	t.Run("alice", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "alice", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		cals := calendarPaths(t, ctx, alice, nextcloudHome+"alice/")
 		for uri, want := range map[string][]string{
 			"personal": {"Besprechung Café ü", "Dentist", "Summer holiday"},
@@ -365,8 +376,8 @@ func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
 		}
 	})
 
-	t.Run("bob", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "bob", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		bob := account{user: "bob", appPassword: bobThunderbird}
 		cals := calendarPaths(t, ctx, bob, nextcloudHome+"bob/")
 		if _, ok := cals[nextcloudHome+"bob/projects/"]; !ok {
@@ -407,8 +418,8 @@ func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
 		}
 	})
 
-	t.Run("carol", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "carol", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		// Carol removed the group share for herself in Nextcloud. The service
 		// shares with the whole group, read-only.
 		carol := signInWithAppPassword(t, "carol", classicPassword)
@@ -430,7 +441,7 @@ func migrateNextcloudDump(t *testing.T, root string, d nextcloudDump) {
 		}
 	})
 
-	t.Run("sign-in binds the migrated user", func(t *testing.T) {
+	runStep(t, ctx, "sign-in binds the migrated user", func(t *testing.T) {
 		a := account{token: signIn(t, "alice", classicPassword)}
 		var tokens struct {
 			AppPasswords []struct{ Name string } `json:"app_passwords"`

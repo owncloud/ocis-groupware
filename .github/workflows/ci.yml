@@ -237,33 +237,53 @@ jobs:
           path: web/test-results/screens/
           if-no-files-found: ignore
           retention-days: 7
+      # Runs `admin export` and `admin import` in the service's container, with
+      # two fresh users. It leaves the stack as it found it.
+      #
+      # Each of the steps below has a timeout, which together stay well inside
+      # the job's 45 minutes. The step's timeout leaves room for the build and
+      # STACK_WAIT on top of go test's -timeout. Each test ends its own work
+      # early enough that its cleanups fit under -timeout, so a hang fails the
+      # test with the stack cleaned up, and the log steps after it still run.
+      # The stack is up by now, so STACK_WAIT is short.
+      - name: Round-trip a user through admin export and import
+        if: matrix.compat == 'true'
+        timeout-minutes: 9
+        env:
+          STACK_CA_FILE: ${{ runner.temp }}/cert.pem
+          STACK_BULK: "true"
+          STACK_WAIT: 1m
+        run: go test -tags stack -count=1 -v -timeout 7m -run TestBulkRoundTrip ./test/stack/
       # Changes the stack's data and restarts the service, so it runs last.
       # Needs the classic paths, which only this entry of the matrix has.
       - name: Migrate the classic fixture into the stack
         if: matrix.compat == 'true'
+        timeout-minutes: 7
         env:
           STACK_CA_FILE: ${{ runner.temp }}/cert.pem
           STACK_MIGRATE: "true"
-          STACK_WAIT: 5m
-        run: go test -tags stack -count=1 -v -run TestMigrateClassicInstance ./test/stack/
+          STACK_WAIT: 1m
+        run: go test -tags stack -count=1 -v -timeout 5m -run TestMigrateClassicInstance ./test/stack/
       # Reads the Nextcloud dumps of test/nextcloud into databases next to the
       # stack, and migrates each into a data volume of its own.
       - name: Migrate the Nextcloud fixture into the stack
         if: matrix.compat == 'true'
+        timeout-minutes: 12
         env:
           STACK_CA_FILE: ${{ runner.temp }}/cert.pem
           STACK_MIGRATE: "true"
-          STACK_WAIT: 5m
-        run: go test -tags stack -count=1 -v -timeout 30m -run TestMigrateNextcloud ./test/stack/
+          STACK_WAIT: 1m
+        run: go test -tags stack -count=1 -v -timeout 10m -run TestMigrateNextcloud ./test/stack/
       # Migrates each storage folder of test/radicale into a data volume of its
       # own. The folders are mounted into the migration, so nothing else runs.
       - name: Migrate the Radicale fixture into the stack
         if: matrix.compat == 'true'
+        timeout-minutes: 9
         env:
           STACK_CA_FILE: ${{ runner.temp }}/cert.pem
           STACK_MIGRATE: "true"
-          STACK_WAIT: 5m
-        run: go test -tags stack -count=1 -v -timeout 20m -run TestMigrateRadicale ./test/stack/
+          STACK_WAIT: 1m
+        run: go test -tags stack -count=1 -v -timeout 7m -run TestMigrateRadicale ./test/stack/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
