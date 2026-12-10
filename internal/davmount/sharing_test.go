@@ -271,3 +271,25 @@ func TestShareFromAPrincipalWhoseOwnerIsNotItsSub(t *testing.T) {
 		t.Fatalf("collections under the sub: %v", cols)
 	}
 }
+
+// Apple Contacts syncs only the first address book of a Depth:1 PROPFIND on
+// the home, so the default one must be listed before books made later.
+func TestAddressBookHomeListsTheDefaultBookFirst(t *testing.T) {
+	sf := newShareFixture(t)
+	ctx := context.Background()
+	for _, name := range []string{"book-a", "book-b"} {
+		ref := store.CollectionRef{Owner: "sub-alice", Kind: store.KindAddressBook, Name: name}
+		if _, err := sf.st.CreateCollection(ctx, ref, store.Props{DisplayName: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := sf.do(t, "PROPFIND", "/dav/addressbooks/alice/", propfindName, "Authorization", sf.alice, "Depth", "1")
+	if rec.Code != http.StatusMultiStatus {
+		t.Fatalf("status = %d, body %q", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	pos := func(name string) int { return strings.Index(body, "/dav/addressbooks/alice/"+name+"/") }
+	if pos("contacts") < 0 || pos("book-a") < 0 || pos("contacts") > pos("book-a") || pos("contacts") > pos("book-b") {
+		t.Fatalf("contacts is not the first address book:\n%s", body)
+	}
+}

@@ -508,3 +508,38 @@ func TestNewViewRequiresItsParts(t *testing.T) {
 		}
 	}
 }
+
+// Apple Contacts syncs only the first address book of a Depth:1 PROPFIND on
+// the home, so the default one has to come first whatever the other names.
+func TestListCollectionsDefaultAddressBookFirst(t *testing.T) {
+	vf := newViewFixture(t)
+	ctx := context.Background()
+	mk := func(owner, name string) store.Collection {
+		t.Helper()
+		c, err := vf.inner.CreateCollection(ctx, store.CollectionRef{Owner: owner, Kind: store.KindAddressBook, Name: name}, store.Props{DisplayName: name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	mk(bob, "book-a")
+	mk(bob, "contacts")
+	shared := mk(alice, "book-shared")
+	err := vf.shares.Grant(ctx, shared.Ref, shared.ID, user("u-bob", Read))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cols, err := vf.view.ListCollections(ctx, bob, store.KindAddressBook)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range cols {
+		got = append(got, c.Ref.Name)
+	}
+	want := []string{"contacts", "book-a", "shared-" + shared.ID}
+	if !slices.Equal(got, want) {
+		t.Fatalf("order = %v, want %v", got, want)
+	}
+}

@@ -169,9 +169,12 @@ func denied(op string, what string) error {
 	return fmt.Errorf("%w: %s on %s", store.ErrPermission, op, what)
 }
 
+// defaultAddressBook is the name groupkit gives the default address book.
+const defaultAddressBook = "contacts"
+
 // ListCollections returns the caller's own collections of one kind and the
-// ones shared with the caller, sorted by name. Collections the caller
-// hid are left out.
+// ones shared with the caller, sorted by name, except that the default
+// address book comes first. Collections the caller hid are left out.
 func (v *View) ListCollections(ctx context.Context, owner string, kind store.Kind) ([]store.Collection, error) {
 	cols, err := v.inner.ListCollections(ctx, owner, kind)
 	if err != nil {
@@ -195,7 +198,19 @@ func (v *View) ListCollections(ctx context.Context, owner string, kind store.Kin
 			return nil, err
 		}
 	}
-	slices.SortFunc(cols, func(a, b store.Collection) int { return strings.Compare(a.Ref.Name, b.Ref.Name) })
+	slices.SortFunc(cols, func(a, b store.Collection) int {
+		if kind == store.KindAddressBook {
+			// Apple Contacts syncs only the first address book of the home,
+			// so the default one, which groupkit names "contacts", leads.
+			if x, y := a.Ref.Name == defaultAddressBook, b.Ref.Name == defaultAddressBook; x != y {
+				if x {
+					return -1
+				}
+				return 1
+			}
+		}
+		return strings.Compare(a.Ref.Name, b.Ref.Name)
+	})
 	return cols, nil
 }
 
