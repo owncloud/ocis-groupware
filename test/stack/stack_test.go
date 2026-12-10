@@ -137,6 +137,57 @@ func ctxTimeout(t *testing.T) context.Context {
 	return ctx
 }
 
+// cleanupMargin is the time a test keeps on top of its cleanups' own
+// budgets. It covers the calls that do not take the test's context, such as a
+// sign-in or the removal of a migration container, once the work ran out of
+// time.
+const cleanupMargin = time.Minute
+
+// budget returns the context for the work of a test that changes the stack.
+// It ends reserve plus cleanupMargin before go test's -timeout ends the run,
+// where reserve is what the test's cleanups may take between them. A hang
+// then fails the test, the cleanups run, and the output says what hung; the
+// -timeout panic would skip the cleanups. Without -timeout the work gets 15
+// minutes.
+func budget(t *testing.T, reserve time.Duration) (context.Context, context.CancelFunc) {
+	t.Helper()
+	end := time.Now().Add(15 * time.Minute)
+	if d, ok := t.Deadline(); ok {
+		end = d.Add(-reserve - cleanupMargin)
+	}
+	return context.WithDeadline(t.Context(), end)
+}
+
+// within returns wait, or what is left of ctx if that is less, for a wait
+// that does not take a context.
+func within(ctx context.Context, wait time.Duration) time.Duration {
+	if d, ok := ctx.Deadline(); ok {
+		return max(min(wait, time.Until(d)), 0)
+	}
+	return wait
+}
+
+// ctxWithin is ctxTimeout for a step of a test with a budget: it ends with
+// the budget too.
+func ctxWithin(t *testing.T, budget context.Context) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(budget, 60*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
+// runStep runs a subtest unless the budget is spent. It returns false, and
+// fails the test, when it is.
+func runStep(t *testing.T, budget context.Context, name string, f func(t *testing.T)) bool {
+	t.Helper()
+	if budget.Err() != nil {
+		t.Errorf("%s: not run, the test is out of time", name)
+		return false
+	}
+	t.Run(name, f)
+	return true
+}
+
 // newHTTPClient returns a client for the stack that does not follow
 // redirects, so that well-known answers can be inspected.
 func newHTTPClient() *http.Client {

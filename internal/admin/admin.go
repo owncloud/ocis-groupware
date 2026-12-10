@@ -44,6 +44,9 @@ func toJSON(p principals.Principal) principalJSON {
 	}
 }
 
+// Option configures the admin API.
+type Option func(*handler)
+
 // Handler returns the admin API:
 //
 //	GET  /v1/principals          every principal
@@ -51,16 +54,35 @@ func toJSON(p principals.Principal) principalJSON {
 //	POST /v1/principals/enable   {"owner": "..."}
 //	POST /v1/principals/purge    {"owner": "...", "dry_run": false}
 //
+// and, with WithBulk, the bulk export and import of collections that
+// bulk.go describes.
+//
 // Answers and errors are JSON. Mutations run one at a time, and each is
 // logged at Info with the owner and username, which is the audit trail.
 // The handler must only be served on the admin socket: it authenticates
 // nobody.
-func Handler(reg Registry, logger *slog.Logger) http.Handler {
+func Handler(reg Registry, logger *slog.Logger, opts ...Option) http.Handler {
+	return newHandler(reg, logger, opts).routes()
+}
+
+func newHandler(reg Registry, logger *slog.Logger, opts []Option) *handler {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	h := &handler{reg: reg, logger: logger}
+	h := &handler{reg: reg, logger: logger, timeouts: defaultTimeouts}
+	for _, o := range opts {
+		o(h)
+	}
+	return h
+}
+
+func (h *handler) routes() http.Handler {
 	mux := http.NewServeMux()
+	if h.bulk != nil {
+		mux.Handle("/v1/bulk/collections", allow(http.MethodGet, h.bulkCollections))
+		mux.Handle("/v1/bulk/export", allow(http.MethodGet, h.bulkExport))
+		mux.Handle("/v1/bulk/import", allow(http.MethodPost, h.bulkImport))
+	}
 	mux.Handle("/v1/principals", allow(http.MethodGet, h.list))
 	mux.Handle("/v1/principals/disable", allow(http.MethodPost, h.setDisabled(true)))
 	mux.Handle("/v1/principals/enable", allow(http.MethodPost, h.setDisabled(false)))
@@ -74,6 +96,12 @@ func Handler(reg Registry, logger *slog.Logger) http.Handler {
 type handler struct {
 	reg    Registry
 	logger *slog.Logger
+	// bulk is set by WithBulk.
+	bulk *bulkConfig
+	// importMu lets one bulk import run at a time.
+	importMu sync.Mutex
+	// timeouts are the server's, which Serve uses.
+	timeouts serverTimeouts
 	// mu serializes mutations, so that two admin calls cannot interleave,
 	// say, a purge with an enable.
 	mu sync.Mutex

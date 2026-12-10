@@ -5,6 +5,9 @@ Contacts apps and wants to move that data to oCIS with ocis-groupware without
 asking every user to set up their devices again. It covers the preparation, the
 move, what to check afterwards, what does not come along and how to go back.
 
+To copy one user's calendars and contacts to another user, or to load `.ics` and `.vcf`
+files, see [bulk-import-export.md](bulk-import-export.md). It runs against the running service.
+
 The command is described in [classic-migrate.md](classic-migrate.md), the mapping
 of users in [classic-user-mapping.md](classic-user-mapping.md) and the routing in
 [routing.md](routing.md). This page puts them in order. A Nextcloud installation

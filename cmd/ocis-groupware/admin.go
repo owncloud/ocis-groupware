@@ -39,7 +39,7 @@ The command talks to the running service over its admin socket, so the
 configuration (--config, GROUPWARE_DATA_DIR, GROUPWARE_ADMIN_SOCKET) must name
 the same data directory as the service.
 
-` + migrateUsage + "\n" + nextcloudUsage + "\n" + radicaleUsage
+` + migrateUsage + "\n" + nextcloudUsage + "\n" + radicaleUsage + "\n" + bulkUsage
 
 // adminCommand is a parsed admin command line.
 type adminCommand struct {
@@ -57,6 +57,8 @@ type adminCommand struct {
 	// migrate is set for "migrate classic", "migrate nextcloud" and
 	// "migrate radicale".
 	migrate *migrateOptions
+	// bulk is set for "export" and "import".
+	bulk *bulkOptions
 }
 
 // runAdmin runs "ocis-groupware admin ..." and returns the exit code: 0 on
@@ -97,8 +99,12 @@ func parseAdmin(args []string) (adminCommand, error) {
 		cmd.migrate, err = parseMigrate(rest[1:])
 		return cmd, err
 	}
+	if len(rest) > 0 && (rest[0] == "export" || rest[0] == "import") {
+		cmd.bulk, err = parseBulk(rest[0], rest[1:])
+		return cmd, err
+	}
 	if len(rest) < 2 || rest[0] != "principals" {
-		return cmd, errors.New(`expected "principals <command>"`)
+		return cmd, errors.New(`expected "principals <command>", "export", "import" or "migrate"`)
 	}
 	cmd.verb = rest[1]
 
@@ -191,6 +197,9 @@ func (cmd adminCommand) run(stdout io.Writer) error {
 	}
 	c := newAdminClient(socket, cfg.DataDir)
 	cmd.leaseMaxAge = cfg.IdentityMaxAge
+	if cmd.bulk != nil {
+		return cmd.bulk.run(c, stdout)
+	}
 
 	switch cmd.verb {
 	case "list":
@@ -491,6 +500,11 @@ func (c *adminClient) list() ([]principal, []byte, error) {
 // status is returned as an error carrying the status and the server's
 // message.
 func (c *adminClient) do(method, path string, body any) ([]byte, error) {
+	return c.doContext(context.Background(), method, path, body)
+}
+
+// doContext is do for a request that ends with ctx.
+func (c *adminClient) doContext(ctx context.Context, method, path string, body any) ([]byte, error) {
 	var payload io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -499,7 +513,7 @@ func (c *adminClient) do(method, path string, body any) ([]byte, error) {
 		}
 		payload = bytes.NewReader(data)
 	}
-	req, err := http.NewRequest(method, "http://admin"+path, payload)
+	req, err := http.NewRequestWithContext(ctx, method, "http://admin"+path, payload)
 	if err != nil {
 		return nil, err
 	}
@@ -508,13 +522,7 @@ func (c *adminClient) do(method, path string, body any) ([]byte, error) {
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		if c.notRunning(err) {
-			if c.dataDir != "" {
-				return nil, fmt.Errorf("the service is not running on %s (no admin socket at %s)", c.dataDir, c.socket)
-			}
-			return nil, fmt.Errorf("the service is not running (no admin socket at %s)", c.socket)
-		}
-		return nil, fmt.Errorf("admin socket %s: %w", c.socket, err)
+		return nil, c.transportError(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
@@ -527,6 +535,18 @@ func (c *adminClient) do(method, path string, body any) ([]byte, error) {
 	return raw, nil
 }
 
+// transportError words an error of sending a request: the service is not
+// running, or the socket failed.
+func (c *adminClient) transportError(err error) error {
+	if c.notRunning(err) {
+		if c.dataDir != "" {
+			return fmt.Errorf("the service is not running on %s (no admin socket at %s)", c.dataDir, c.socket)
+		}
+		return fmt.Errorf("the service is not running (no admin socket at %s)", c.socket)
+	}
+	return fmt.Errorf("admin socket %s: %w", c.socket, err)
+}
+
 // notRunning reports whether err means nobody serves the socket: the file
 // is missing, or it is there but nothing accepts connections.
 func (c *adminClient) notRunning(err error) bool {
@@ -537,6 +557,9 @@ func (c *adminClient) notRunning(err error) bool {
 type statusError struct {
 	status  int
 	message string
+	// userScope is set by the bulk import for a refusal that concerns the
+	// user rather than the file, see stopsImport.
+	userScope bool
 }
 
 func (e *statusError) Error() string { return e.message }

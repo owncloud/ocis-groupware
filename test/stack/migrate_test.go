@@ -206,7 +206,9 @@ func TestMigrateClassicInstance(t *testing.T) {
 	}
 	needsCompat(t)
 	needsReport(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Minute)
+	// The cleanups: the classic database, and alice, bob and their group in oCIS.
+	const dbCleanup = time.Minute
+	ctx, cancel := budget(t, dbCleanup+3*removeBudget)
 	defer cancel()
 	root := repoRoot(t)
 	files := composeFiles(t, root)
@@ -235,7 +237,7 @@ func TestMigrateClassicInstance(t *testing.T) {
 	createOCISGroup(t, admin, classicTeam, member.ID)
 
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), dbCleanup)
 		defer cancel()
 		_, _ = compose(ctx, t, root, files, "rm", "--stop", "--force", "--volumes", "classic-db")
 	})
@@ -281,16 +283,16 @@ func TestMigrateClassicInstance(t *testing.T) {
 	}
 
 	mustCompose(ctx, t, root, files, "up", "--detach", "--no-deps", "ocis-groupware")
-	if err := waitForStack(5 * time.Minute); err != nil {
+	if err := waitForStack(within(ctx, 5*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
-	waitForClassicPaths(t)
+	waitForClassicPaths(ctx, t)
 
 	// Alice's phone: classic URL, classic user name, classic app token.
 	phone := account{user: "alice", appPassword: aliceToken}
 	work := compatPrefix + "calendars/alice/work/"
-	t.Run("a device keeps syncing", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "a device keeps syncing", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		// The sync token the phone holds is the classic server's. The service
 		// does not know it and asks for a new start.
 		headers := basicHeader(phone.user, phone.appPassword)
@@ -330,7 +332,7 @@ func TestMigrateClassicInstance(t *testing.T) {
 		}
 	})
 
-	t.Run("the token becomes an app password on first use", func(t *testing.T) {
+	runStep(t, ctx, "the token becomes an app password on first use", func(t *testing.T) {
 		after := recordNamed(t, appPasswordRecords(ctx, t, root, files, "alice"), "Phone One")
 		if after["legacy_sha512"] != nil && after["legacy_sha512"] != "" {
 			t.Errorf("the classic digest is still stored after the first use: %v", after)
@@ -353,7 +355,7 @@ func TestMigrateClassicInstance(t *testing.T) {
 		}
 	})
 
-	t.Run("migrated users bind at the first sign-in", func(t *testing.T) {
+	runStep(t, ctx, "migrated users bind at the first sign-in", func(t *testing.T) {
 		for _, c := range []struct {
 			user      string
 			calendars []string
@@ -401,8 +403,8 @@ func TestMigrateClassicInstance(t *testing.T) {
 		}
 	})
 
-	t.Run("shares are visible", func(t *testing.T) {
-		ctx := ctxTimeout(t)
+	runStep(t, ctx, "shares are visible", func(t *testing.T) {
+		ctx := ctxWithin(t, ctx)
 		// This user was not migrated, but is in the oCIS group the classic group
 		// team was mapped to, so alice's Work calendar, shared with the team
 		// read-only, shows up.
@@ -450,16 +452,16 @@ func TestMigrateClassicInstance(t *testing.T) {
 // waitForClassicPaths waits until the ingress sends the classic paths to the
 // new container. The container was replaced, and the ingress learns about it a
 // moment after /healthz answers; until then oCIS answers the classic paths.
-func waitForClassicPaths(t *testing.T) {
+func waitForClassicPaths(ctx context.Context, t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(time.Minute)
+	deadline := time.Now().Add(within(ctx, time.Minute))
 	for {
-		_, headers, _ := do(t, ctxTimeout(t), "PROPFIND", compatPrefix+"calendars/alice/", map[string]string{"Depth": "0"}, nil)
+		_, headers, _ := do(t, ctxWithin(t, ctx), "PROPFIND", compatPrefix+"calendars/alice/", map[string]string{"Depth": "0"}, nil)
 		if answeredByService(headers) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the classic paths still reach oCIS a minute after the restart: %q", headers.Get("WWW-Authenticate"))
+			t.Fatalf("the classic paths still reach oCIS a while after the restart: %q", headers.Get("WWW-Authenticate"))
 		}
 		time.Sleep(time.Second)
 	}
@@ -537,6 +539,10 @@ func createOCISUser(t *testing.T, admin, login string) {
 	removeAfter(t, admin, "/graph/v1.0/users/", text)
 }
 
+// removeBudget is how long removeAfter waits for oCIS to delete one user or
+// group.
+const removeBudget = 15 * time.Second
+
 // removeAfter deletes the user or group a creation answered with, when the
 // test ends, so that a second run against the same stack starts clean.
 func removeAfter(t *testing.T, admin, path, created string) {
@@ -548,7 +554,7 @@ func removeAfter(t *testing.T, admin, path, created string) {
 		t.Fatalf("no id in %s", created)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), removeBudget)
 		defer cancel()
 		status, _, text := do(t, ctx, http.MethodDelete, path+o.ID, bearerJSON(admin), nil)
 		if status != http.StatusNoContent {

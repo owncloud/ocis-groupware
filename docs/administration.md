@@ -66,7 +66,9 @@ does not parse stops the service at start with an error that names the variable.
 Two more variables belong to the migration command only, and the running service ignores
 them: `GROUPWARE_MIGRATE_DB_DSN` (the classic database address, so the password stays out of
 the process list) and `GROUPWARE_MIGRATE_OCIS_TOKEN` (an oCIS administrator token that maps
-classic users to oCIS users). See [classic-migrate.md](classic-migrate.md).
+classic users to oCIS users). See [classic-migrate.md](classic-migrate.md). `admin export` and
+`admin import` also read `GROUPWARE_MIGRATE_OCIS_TOKEN`; see
+[bulk-import-export.md](bulk-import-export.md).
 
 The Helm chart has a value for each setting; its README maps them.
 

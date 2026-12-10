@@ -920,6 +920,14 @@ stopped too. A Radicale user name is the oCIS username unless a `--users` file s
 otherwise. Radicale has no app passwords, so devices need a new one. See
 [docs/radicale-migrate.md](docs/radicale-migrate.md).
 
+### Exporting and importing one user's data
+
+`admin export --user <user> <dir>` writes a user's calendars and address books to a folder,
+and `admin import --user <user> <dir>` reads such a folder, or a flat folder of `.ics` and
+`.vcf` files, into a user. Both run against the running service over the admin socket. See
+[docs/bulk-import-export.md](docs/bulk-import-export.md) for the layout, the rerun rule and
+the exit codes.
+
 ## Docker
 
 Released images are published to Docker Hub as

@@ -112,7 +112,9 @@ func startServiceWith(t *testing.T, prepare func(dir string, st *filestore.Store
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- admin.Serve(ctx, l, reg, discardLogger()) }()
+	go func() {
+		done <- admin.Serve(ctx, l, reg, discardLogger(), admin.WithBulk(admin.Bulk{Store: st, Principals: reg}))
+	}()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

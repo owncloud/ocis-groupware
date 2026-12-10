@@ -155,6 +155,10 @@ func (r *Report) warn(format string, args ...any) {
 	r.Warnings = append(r.Warnings, fmt.Sprintf(format, args...))
 }
 
+// Finish sorts the lists and computes the totals of a report that was
+// built by hand. Run does it for the migrations.
+func (r *Report) Finish() { r.finish() }
+
 // finish sorts the lists and computes the totals, so that the same run gives
 // the same report.
 func (r *Report) finish() {
