@@ -14,9 +14,18 @@ import (
 
 type fakeDirectory struct {
 	users  map[string][]ocisgraph.User
+	mails  map[string][]ocisgraph.User
 	groups map[string][]ocisgraph.Group
 	err    error
 	calls  int
+	// mailCalls lists the addresses asked for.
+	mailCalls []string
+}
+
+func (f *fakeDirectory) UsersByMail(_ context.Context, _, mail string) ([]ocisgraph.User, error) {
+	f.calls++
+	f.mailCalls = append(f.mailCalls, mail)
+	return f.mails[mail], f.err
 }
 
 func (f *fakeDirectory) UsersByLogin(_ context.Context, _, login string) ([]ocisgraph.User, error) {
@@ -154,5 +163,119 @@ func TestGraphDirectoryEndToEnd(t *testing.T) {
 	}
 	if res.Users["alice"] != "o-alice" || res.Groups["team"] != "o-team" || len(res.Unmapped) != 1 || res.Unmapped[0].ID != "zed" {
 		t.Errorf("result = %+v", res)
+	}
+}
+
+func TestCSVHeaderOfAnySource(t *testing.T) {
+	for _, header := range []string{"classic_id,ocis_id", "nextcloud_id,ocis_id", "radicale_id, ocis_id"} {
+		m := New()
+		if err := m.LoadUsersCSV(strings.NewReader(header + "\nalice,u-alice\n")); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.users) != 1 || m.users["alice"] != "u-alice" {
+			t.Errorf("%s: users = %v", header, m.users)
+		}
+	}
+}
+
+func TestMapFallsBackToTheEmail(t *testing.T) {
+	dir := &fakeDirectory{
+		users: map[string][]ocisgraph.User{
+			"alice": {{ID: "o-alice"}},
+			"twin":  {{ID: "o-1"}, {ID: "o-2"}},
+		},
+		mails: map[string][]ocisgraph.User{
+			"alice@example.org":  {{ID: "o-other"}},
+			"bob@example.org":    {{ID: "o-bob"}},
+			"shared@example.org": {{ID: "o-3"}, {ID: "o-4"}},
+			"csv@example.org":    {{ID: "o-graph"}},
+			"twin@example.org":   {{ID: "o-5"}},
+		},
+	}
+	m := New(WithDirectory(dir, "adm"))
+	if err := m.LoadUsersCSV(strings.NewReader("carol,o-csv\n")); err != nil {
+		t.Fatal(err)
+	}
+	m.SetEmails(map[string]string{
+		"alice": "alice@example.org", "bob": "bob@example.org", "dan": "shared@example.org",
+		"carol": "csv@example.org", "twin": "twin@example.org", "eve": "",
+	})
+	res, err := m.Map(context.Background(), []string{"alice", "bob", "carol", "dan", "eve", "twin"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// alice by username, bob by e-mail, carol by the CSV file.
+	if want := map[string]string{"alice": "o-alice", "bob": "o-bob", "carol": "o-csv"}; !reflect.DeepEqual(res.Users, want) {
+		t.Errorf("users = %v, want %v", res.Users, want)
+	}
+	wantUn := []Unmapped{
+		{Kind: User, ID: "dan", Reason: ReasonAmbiguous},
+		{Kind: User, ID: "eve", Reason: ReasonNotFound},
+		{Kind: User, ID: "twin", Reason: ReasonAmbiguous},
+	}
+	if !reflect.DeepEqual(res.Unmapped, wantUn) {
+		t.Errorf("unmapped = %+v, want %+v", res.Unmapped, wantUn)
+	}
+	// The e-mail is asked for only when the username matched nobody.
+	if want := []string{"bob@example.org", "shared@example.org"}; !reflect.DeepEqual(dir.mailCalls, want) {
+		t.Errorf("e-mail lookups = %v, want %v", dir.mailCalls, want)
+	}
+}
+
+func TestMapWithoutEmailsNeverAsksForOne(t *testing.T) {
+	dir := &fakeDirectory{mails: map[string][]ocisgraph.User{"bob": {{ID: "o-bob"}}}}
+	res, err := New(WithDirectory(dir, "adm")).Map(context.Background(), []string{"bob"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Users) != 0 || len(dir.mailCalls) != 0 {
+		t.Fatalf("users = %v, e-mail lookups = %v", res.Users, dir.mailCalls)
+	}
+}
+
+func TestMapListsTheUsersFoundByEmail(t *testing.T) {
+	dir := &fakeDirectory{
+		users: map[string][]ocisgraph.User{"alice": {{ID: "o-alice", Username: "alice"}}},
+		mails: map[string][]ocisgraph.User{"bob@example.org": {{ID: "o-bob", Username: "robert"}}},
+	}
+	m := New(WithDirectory(dir, "adm"))
+	if err := m.LoadUsersCSV(strings.NewReader("carol,o-carol\n")); err != nil {
+		t.Fatal(err)
+	}
+	m.SetEmails(map[string]string{"alice": "alice@example.org", "bob": "bob@example.org", "carol": "carol@example.org"})
+	res, err := m.Map(context.Background(), []string{"alice", "bob", "carol"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"bob"}; !reflect.DeepEqual(res.UsersByMail, want) {
+		t.Errorf("users by e-mail = %v, want %v", res.UsersByMail, want)
+	}
+}
+
+// An e-mail address is set by the user in Nextcloud. One that leads to the
+// oCIS account of another source user is not taken.
+func TestMapRejectsAnEmailOfAnotherSourceUser(t *testing.T) {
+	dir := &fakeDirectory{
+		mails: map[string][]ocisgraph.User{
+			"alice@example.org": {{ID: "o-alice", Username: "Alice"}},
+			"own@example.org":   {{ID: "o-own", Username: "own"}},
+		},
+	}
+	m := New(WithDirectory(dir, "adm"))
+	// alice is a source user too, but not one oCIS has as login (yet).
+	m.SetEmails(map[string]string{"alice": "", "mallory": "alice@example.org", "own": "own@example.org"})
+	res, err := m.Map(context.Background(), []string{"mallory", "own"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]string{"own": "o-own"}; !reflect.DeepEqual(res.Users, want) {
+		t.Errorf("users = %v, want %v", res.Users, want)
+	}
+	if len(res.Unmapped) != 1 || res.Unmapped[0].ID != "mallory" ||
+		res.Unmapped[0].Reason != `the e-mail address leads to oCIS user "Alice", the id of another source user; give the right oCIS id in a --users file` {
+		t.Errorf("unmapped = %+v", res.Unmapped)
+	}
+	if want := []string{"own"}; !reflect.DeepEqual(res.UsersByMail, want) {
+		t.Errorf("users by e-mail = %v, want %v", res.UsersByMail, want)
 	}
 }

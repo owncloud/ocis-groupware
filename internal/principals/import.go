@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/LukasHirt/groupkit/store"
@@ -57,4 +58,55 @@ func (r *Registry) Import(ctx context.Context, owner, username, displayName stri
 	r.principals[owner] = rec
 	r.byUsername[username] = owner
 	return rec.principal(), true, nil
+}
+
+// ErrMigratedFromOther means the principal already holds the data of another
+// user of the same source installation.
+var ErrMigratedFromOther = errors.New("principals: the principal was migrated from another user of that source")
+
+// MigratedFrom returns the user of the source whose data was migrated to the
+// principal, or "" if none was recorded. It returns ErrNotFound for an
+// unknown owner.
+func (r *Registry) MigratedFrom(owner, source string) (string, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	rec, ok := r.principals[owner]
+	if !ok {
+		return "", ErrNotFound
+	}
+	return rec.MigratedFrom[source], nil
+}
+
+// RecordMigration notes that the data of the source's user login was migrated
+// to the principal. Recording the same login again changes nothing. If
+// another login of that source is recorded, it returns ErrMigratedFromOther
+// and writes nothing, so that two users of one installation never end up in
+// one principal across runs. It returns ErrNotFound for an unknown owner.
+func (r *Registry) RecordMigration(ctx context.Context, owner, source, login string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec, ok := r.principals[owner]
+	if !ok {
+		return ErrNotFound
+	}
+	switch have := rec.MigratedFrom[source]; have {
+	case login:
+		return nil
+	case "":
+	default:
+		return fmt.Errorf("%w: %s user %q", ErrMigratedFromOther, source, have)
+	}
+	rec.MigratedFrom = maps.Clone(rec.MigratedFrom)
+	if rec.MigratedFrom == nil {
+		rec.MigratedFrom = map[string]string{}
+	}
+	rec.MigratedFrom[source] = login
+	if err := r.writeRecord(rec); err != nil {
+		return err
+	}
+	r.principals[owner] = rec
+	return nil
 }

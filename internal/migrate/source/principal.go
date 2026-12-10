@@ -1,4 +1,4 @@
-package classic
+package source
 
 import (
 	"fmt"
@@ -14,7 +14,7 @@ const (
 	PrincipalSystem PrincipalKind = "system"
 )
 
-// Principal is a classic principal such as principals/users/alice.
+// Principal is a SabreDAV principal such as principals/users/alice.
 type Principal struct {
 	Kind PrincipalKind
 	Name string
@@ -32,12 +32,12 @@ var principalSegments = map[string]PrincipalKind{
 func ParsePrincipal(uri string) (Principal, error) {
 	rest, ok := strings.CutPrefix(strings.Trim(uri, "/"), "principals/")
 	if !ok {
-		return Principal{}, fmt.Errorf("classic: %q is not a principal URI", uri)
+		return Principal{}, fmt.Errorf("source: %q is not a principal URI", uri)
 	}
 	seg, name, ok := strings.Cut(rest, "/")
 	kind, known := principalSegments[seg]
 	if !ok || !known || name == "" {
-		return Principal{}, fmt.Errorf("classic: %q is not a principal URI", uri)
+		return Principal{}, fmt.Errorf("source: %q is not a principal URI", uri)
 	}
 	return Principal{Kind: kind, Name: name}, nil
 }

@@ -1,0 +1,52 @@
+# Adds the databases the Nextcloud migration test reads to the compose stack,
+# and gives the service the instance secret of the dump and a data volume of
+# its own, so that every dump starts from an empty data directory. Only the
+# migration test (STACK_MIGRATE=true) uses this file, and it passes it to
+# `docker compose` itself, after the files in COMPOSE_FILE.
+#
+# The test sets NEXTCLOUD_DUMP (the dump to load), NEXTCLOUD_SECRET and
+# NEXTCLOUD_DATA_VOLUME (a volume name that belongs to one dump; the
+# database's volume is that name plus -db).
+
+services:
+  nextcloud-mariadb:
+    image: mariadb:10.11
+    environment:
+      MARIADB_ROOT_PASSWORD: root
+      MARIADB_DATABASE: nextcloud
+    volumes:
+      - ${NEXTCLOUD_DUMP:?set NEXTCLOUD_DUMP}:/docker-entrypoint-initdb.d/nextcloud.sql:ro
+      - nextcloud-db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+  nextcloud-postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: nextcloud
+      POSTGRES_PASSWORD: nextcloud
+      POSTGRES_DB: nextcloud
+    volumes:
+      - ${NEXTCLOUD_DUMP:?set NEXTCLOUD_DUMP}:/docker-entrypoint-initdb.d/nextcloud.sql:ro
+      - nextcloud-db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP, which the server opens only after the dump is loaded.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "nextcloud", "-d", "nextcloud"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+  ocis-groupware:
+    environment:
+      GROUPWARE_LEGACY_TOKEN_SECRET: ${NEXTCLOUD_SECRET:?set NEXTCLOUD_SECRET}
+    volumes:
+      - nextcloud-data:/data
+
+volumes:
+  nextcloud-data:
+    name: ${NEXTCLOUD_DATA_VOLUME:?set NEXTCLOUD_DATA_VOLUME}
+  # The database's files, named after the dump, so that no dump can find the
+  # data of another.
+  nextcloud-db-data:
+    name: ${NEXTCLOUD_DATA_VOLUME}-db

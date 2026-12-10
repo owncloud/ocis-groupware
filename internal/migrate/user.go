@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/LukasHirt/groupkit/ical"
 	"github.com/LukasHirt/groupkit/store"
 	"github.com/LukasHirt/groupkit/vcard"
 
-	"github.com/owncloud/ocis-groupware/internal/migrate/classic"
+	"github.com/owncloud/ocis-groupware/internal/migrate/source"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 )
 
@@ -18,12 +21,16 @@ import (
 // exact.
 const maxProblems = 20
 
-// birthdayCalendar is the URI of the calendar classic generates from the
+// birthdayCalendar is the URI of the calendar the source generates from the
 // birthdays on contacts.
 const birthdayCalendar = "contact_birthdays"
 
-func (r *runner) migrateUser(ctx context.Context, login string, cals []classic.Calendar, books []classic.AddressBook, tokens []classic.AppToken) error {
+func (r *runner) migrateUser(ctx context.Context, login string, cals []source.Calendar, books []source.AddressBook, tokens []source.AppToken) error {
 	rep := r.report.User(login)
+	if reason, ok := r.dropped[login]; ok {
+		rep.Skip(reason)
+		return nil
+	}
 	ocisID, ok := r.ids.Users[login]
 	if !ok {
 		rep.Skip("no oCIS user for this login, its data is not migrated")
@@ -38,6 +45,11 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []classic.C
 		rep.Skip(reason)
 		return nil
 	}
+	if !r.cfg.DryRun {
+		if err := r.cfg.Registry.RecordMigration(ctx, owner, r.sourceKey(), login); err != nil {
+			return fmt.Errorf("migrate: user %s: %w", login, err)
+		}
+	}
 	rep.Owner = owner
 	r.owners[login] = owner
 	rep.Status = StatusExisting
@@ -46,7 +58,13 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []classic.C
 	}
 
 	for _, c := range cals {
-		if c.Owner.Kind != classic.PrincipalUser || c.Owner.Name != login || c.URI == birthdayCalendar {
+		if c.Owner.Kind != source.PrincipalUser || c.Owner.Name != login || c.URI == birthdayCalendar {
+			continue
+		}
+		if taskList(c) {
+			if err := r.reportTaskList(ctx, c); err != nil {
+				return err
+			}
 			continue
 		}
 		props := store.Props{
@@ -57,7 +75,7 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []classic.C
 		}
 		ref := store.CollectionRef{Owner: owner, Kind: store.KindCalendar, Name: c.URI}
 		cr, tg, err := r.copyCollection(ctx, ref, props, func(yield func(string, []byte) error) error {
-			return r.cfg.Source.CalendarObjects(ctx, c.ID, func(o classic.Object) error { return yield(o.URI, o.Data) })
+			return r.cfg.Source.CalendarObjects(ctx, c.ID, func(o source.Object) error { return yield(o.URI, o.Data) })
 		}, func(data []byte) (string, string, error) {
 			info, err := ical.Validate(data, []string{"VEVENT"})
 			if errors.Is(err, ical.ErrUnsupportedComponent) {
@@ -74,13 +92,13 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []classic.C
 		}
 	}
 	for _, b := range books {
-		if b.Owner.Kind != classic.PrincipalUser || b.Owner.Name != login {
+		if b.Owner.Kind != source.PrincipalUser || b.Owner.Name != login {
 			continue
 		}
 		props := store.Props{DisplayName: b.DisplayName, Description: b.Description}
 		ref := store.CollectionRef{Owner: owner, Kind: store.KindAddressBook, Name: b.URI}
 		cr, tg, err := r.copyCollection(ctx, ref, props, func(yield func(string, []byte) error) error {
-			return r.cfg.Source.Cards(ctx, b.ID, func(c classic.Card) error { return yield(c.URI, c.Data) })
+			return r.cfg.Source.Cards(ctx, b.ID, func(c source.Card) error { return yield(c.URI, c.Data) })
 		}, func(data []byte) (string, string, error) {
 			uid, err := vcard.Validate(data)
 			return uid, "", err
@@ -93,30 +111,51 @@ func (r *runner) migrateUser(ctx context.Context, login string, cals []classic.C
 			r.books[b.ID] = tg
 		}
 	}
+	if r.byMail[login] {
+		// Anyone can give their Nextcloud account the address of someone
+		// else, so the tokens could sign in as another person. The report
+		// lists the user, and their devices need a new app password.
+		return nil
+	}
 	return r.importTokens(ctx, login, owner, tokens)
+}
+
+// taskList says whether the calendar can hold no events, such as a list of
+// tasks. A calendar that names no components takes events.
+func taskList(c source.Calendar) bool {
+	return len(c.Components) > 0 && !slices.Contains(c.Components, "VEVENT")
+}
+
+// reportTaskList lists a calendar without events as not migrated, with the
+// number of its objects. It is not created: a later run keeps the metadata
+// of a calendar that exists, so an events calendar made from it now would
+// never take its tasks once the service supports them.
+func (r *runner) reportTaskList(ctx context.Context, c source.Calendar) error {
+	n := 0
+	if err := r.cfg.Source.CalendarObjects(ctx, c.ID, func(source.Object) error { n++; return nil }); err != nil {
+		return fmt.Errorf("migrate: %s/%s: %w", c.Owner.Name, c.URI, err)
+	}
+	count := fmt.Sprintf("%d tasks", n)
+	if n == 1 {
+		count = "1 task"
+	}
+	r.report.NotMigrated = append(r.report.NotMigrated, NotMigrated{What: "task list", Owner: c.Owner.Name, Name: c.URI,
+		Detail: count + "; the service does not support tasks yet"})
+	return nil
 }
 
 // principalFor finds or creates the principal the user's data goes to. A
 // user who signed in to the service already is found by oCIS id, so the data
 // lands next to what they have. reason is set, and nothing is done, when the
-// user cannot be migrated.
-func (r *runner) principalFor(ctx context.Context, u classic.User, ocisID string) (owner string, created bool, reason string, err error) {
+// user cannot be migrated, such as when an earlier run brought another user
+// of the same source to the principal.
+func (r *runner) principalFor(ctx context.Context, u source.User, ocisID string) (owner string, created bool, reason string, err error) {
 	reg := r.cfg.Registry
 	candidate := OwnerPrefix + ocisID
-	// The principal gets no groups. A classic membership, mapped by name, is
+	// The principal gets no groups. A membership in the source, mapped by name, is
 	// not evidence that the user is in the oCIS group; the first sign-in
 	// brings the real ones.
-	found := ""
-	if _, err := reg.Get(candidate); err == nil {
-		found = candidate
-	} else {
-		for _, p := range reg.ListPrincipals(ctx) {
-			if id, err := reg.Identity(p.Owner); err == nil && id.OCISID == ocisID {
-				found = p.Owner
-				break
-			}
-		}
-	}
+	found := r.principalOf(ctx, ocisID)
 	if found != "" {
 		p, err := reg.Get(found)
 		if err != nil {
@@ -124,6 +163,11 @@ func (r *runner) principalFor(ctx context.Context, u classic.User, ocisID string
 		}
 		if p.Disabled {
 			return "", false, "the user is disabled in the service", nil
+		}
+		// mapIDs left out users whose principal holds another user's data;
+		// this is the same check, kept next to the write it protects.
+		if reason, err := r.migratedElsewhere(found, u.ID); err != nil || reason != "" {
+			return "", false, reason, err
 		}
 		return found, false, "", nil
 	}
@@ -147,8 +191,36 @@ func (r *runner) principalFor(ctx context.Context, u classic.User, ocisID string
 	return candidate, created, "", nil
 }
 
+// principalOf returns the owner of the principal of the oCIS user, or "" if
+// the service has none yet. A user who signed in has their own owner, found
+// by the oCIS id of the identity snapshot.
+func (r *runner) principalOf(ctx context.Context, ocisID string) string {
+	reg := r.cfg.Registry
+	if _, err := reg.Get(OwnerPrefix + ocisID); err == nil {
+		return OwnerPrefix + ocisID
+	}
+	for _, p := range reg.ListPrincipals(ctx) {
+		if id, err := reg.Identity(p.Owner); err == nil && id.OCISID == ocisID {
+			return p.Owner
+		}
+	}
+	return ""
+}
+
+// migratedElsewhere returns the reason to leave login out when the principal
+// holds the data of another user of this source. A run for some users does
+// not see the users of earlier runs, so the principal records whose data it
+// got, see principals.Registry.RecordMigration.
+func (r *runner) migratedElsewhere(owner, login string) (string, error) {
+	from, err := r.cfg.Registry.MigratedFrom(owner, r.sourceKey())
+	if err != nil || from == "" || from == login {
+		return "", err
+	}
+	return fmt.Sprintf("the oCIS user was migrated from %s user %s already", r.name(), from), nil
+}
+
 // copyCollection creates the collection if it is missing and copies the
-// objects that are not there yet. read yields the classic objects and check
+// objects that are not there yet. read yields the source objects and check
 // validates one the way the DAV engine does: it returns the UID, a reason to
 // skip the object, or an error for an object that is not valid.
 func (r *runner) copyCollection(ctx context.Context, ref store.CollectionRef, props store.Props,
@@ -241,29 +313,52 @@ func (r *runner) copyCollection(ctx context.Context, ref store.CollectionRef, pr
 	return rep, target{ref: ref, id: coll.ID}, nil
 }
 
-// importTokens hands the user's app tokens to the registry. An earlier run's
-// tokens are found by name, because a token that was used once no longer has
-// the digest it was imported with. Names can repeat, so they are counted.
-func (r *runner) importTokens(ctx context.Context, login, owner string, tokens []classic.AppToken) error {
+// importTokens hands the user's app tokens to the registry. An earlier
+// run's token is found by its digest while it was never used, and by name
+// once it was, because a token that signed in no longer has the digest it
+// was imported with. Names can repeat, so they are counted. An unused token
+// with another digest is another installation's and is not matched by name.
+func (r *runner) importTokens(ctx context.Context, login, owner string, tokens []source.AppToken) error {
 	rep := &r.report.User(login).Tokens
-	have := map[string]int{}
-	if existing, err := r.cfg.Registry.ListAppPasswords(owner); err == nil {
-		for _, ap := range existing {
-			have[ap.Name]++
-		}
-	} else if !errors.Is(err, principals.ErrNotFound) {
+	existing, err := r.cfg.Registry.ListAppPasswords(owner)
+	if err != nil && !errors.Is(err, principals.ErrNotFound) {
 		return fmt.Errorf("migrate: list app passwords of %s: %w", login, err)
 	}
+	unused, err := r.cfg.Registry.UnusedLegacyTokens(owner)
+	if err != nil && !errors.Is(err, principals.ErrNotFound) {
+		return fmt.Errorf("migrate: list app tokens of %s: %w", login, err)
+	}
+	byDigest := map[string]int{}
+	legacy := map[string]bool{}
+	for _, lt := range unused {
+		byDigest[lt.Digest]++
+		legacy[lt.ID] = true
+	}
+	byName := map[string]int{}
+	for _, ap := range existing {
+		if !legacy[ap.ID] {
+			byName[ap.Name]++
+		}
+	}
+	r.warnOtherSourceTokens(login, owner, tokens, unused)
+
 	for _, t := range tokens {
 		if t.User != login {
 			continue
 		}
-		name := strings.TrimSpace(t.Name)
+		name := appPasswordName(t.Name)
 		if name == "" {
-			name = "Classic app token"
+			name = upperFirst(r.name()) + " app token"
 		}
-		if have[name] > 0 {
-			have[name]--
+		if d := strings.ToLower(t.Digest); byDigest[d] > 0 {
+			byDigest[d]--
+			rep.Existing++
+			continue
+		}
+		// The registry holds the name as this run makes it, so an earlier
+		// run's token is found under the same name.
+		if byName[name] > 0 {
+			byName[name]--
 			rep.Existing++
 			continue
 		}
@@ -284,7 +379,56 @@ func (r *runner) importTokens(ctx context.Context, login, owner string, tokens [
 		}
 	}
 	if rep.Imported > 0 && !r.cfg.LegacyTokensEnabled {
-		r.report.warn("app tokens were imported but GROUPWARE_LEGACY_TOKEN_SECRET is not set; they will not sign in until the service is started with the instance secret of the classic installation")
+		r.report.warn("app tokens were imported but GROUPWARE_LEGACY_TOKEN_SECRET is not set; they will not sign in until the service is started with the instance secret of the %s installation", r.name())
 	}
 	return nil
+}
+
+// warnOtherSourceTokens warns when the user has tokens in this source and the
+// principal holds imported tokens that never signed in and are not this
+// source's, such as those of a classic run before a Nextcloud run. Those
+// still need the secret of their own installation, and the service checks
+// with one secret only. A token that signed in once needs no secret, so it
+// does not count; a rerun finds its own tokens by digest.
+func (r *runner) warnOtherSourceTokens(login, owner string, tokens []source.AppToken, unused []principals.LegacyToken) {
+	ours := map[string]bool{}
+	for _, t := range tokens {
+		if t.User == login {
+			ours[strings.ToLower(t.Digest)] = true
+		}
+	}
+	if len(ours) == 0 {
+		return
+	}
+	for _, lt := range unused {
+		if !ours[lt.Digest] {
+			r.report.warn("user %s (owner %s) already has app tokens imported from another installation that were never used; "+
+				"only one GROUPWARE_LEGACY_TOKEN_SECRET can be set, so either those or the %s tokens will not sign in", login, owner, r.name())
+			return
+		}
+	}
+}
+
+// appPasswordName makes a source token name fit for an app password: control
+// and format characters become spaces, and a name longer than the registry
+// takes is cut on a character boundary and ends in "…". Nextcloud names a
+// login-flow token after the browser's User-Agent, which is often longer.
+func appPasswordName(name string) string {
+	name = strings.ToValidUTF8(name, "\uFFFD")
+	name = strings.Map(func(c rune) rune {
+		if unicode.IsControl(c) || unicode.Is(unicode.Cf, c) {
+			return ' '
+		}
+		return c
+	}, name)
+	name = strings.TrimSpace(name)
+	if len(name) <= principals.MaxAppPasswordName {
+		return name
+	}
+	const ellipsis = "…"
+	cut := principals.MaxAppPasswordName - len(ellipsis)
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return strings.TrimRightFunc(name[:cut], unicode.IsSpace) + ellipsis
 }

@@ -1,0 +1,319 @@
+{
+  "dry_run": false,
+  "users": [
+    {
+      "login": "admin",
+      "status": "skipped",
+      "reason": "no oCIS user for this login, its data is not migrated",
+      "calendars": [],
+      "address_books": [],
+      "app_tokens": {
+        "imported": 0,
+        "existing": 0,
+        "failed": 0
+      }
+    },
+    {
+      "login": "alice",
+      "ocis_id": "u-alice",
+      "owner": "migrated-u-alice",
+      "status": "created",
+      "calendars": [
+        {
+          "name": "personal",
+          "display_name": "Personal",
+          "status": "created",
+          "objects": {
+            "added": 5,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        },
+        {
+          "name": "work",
+          "display_name": "Work",
+          "status": "created",
+          "objects": {
+            "added": 3,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        },
+        {
+          "name": "archive",
+          "display_name": "Archiv 2024 (ä)",
+          "status": "created",
+          "objects": {
+            "added": 2,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        }
+      ],
+      "address_books": [
+        {
+          "name": "contacts",
+          "display_name": "Contacts",
+          "status": "created",
+          "objects": {
+            "added": 12,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        },
+        {
+          "name": "friends",
+          "display_name": "Friends",
+          "status": "created",
+          "objects": {
+            "added": 5,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        }
+      ],
+      "app_tokens": {
+        "imported": 2,
+        "existing": 0,
+        "failed": 0
+      }
+    },
+    {
+      "login": "bob",
+      "ocis_id": "u-bob",
+      "owner": "migrated-u-bob",
+      "status": "created",
+      "calendars": [
+        {
+          "name": "personal",
+          "display_name": "Personal",
+          "status": "created",
+          "objects": {
+            "added": 1,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        },
+        {
+          "name": "projects",
+          "display_name": "Projects",
+          "status": "created",
+          "objects": {
+            "added": 2,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        }
+      ],
+      "address_books": [
+        {
+          "name": "contacts",
+          "display_name": "Contacts",
+          "status": "created",
+          "objects": {
+            "added": 3,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        }
+      ],
+      "app_tokens": {
+        "imported": 1,
+        "existing": 0,
+        "failed": 0
+      }
+    },
+    {
+      "login": "carol",
+      "ocis_id": "u-carol",
+      "owner": "migrated-u-carol",
+      "status": "created",
+      "calendars": [
+        {
+          "name": "personal",
+          "display_name": "Personal",
+          "status": "created",
+          "objects": {
+            "added": 1,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        }
+      ],
+      "address_books": [
+        {
+          "name": "contacts",
+          "display_name": "Contacts",
+          "status": "created",
+          "objects": {
+            "added": 0,
+            "unchanged": 0,
+            "different": 0,
+            "skipped": 0,
+            "failed": 0
+          }
+        }
+      ],
+      "app_tokens": {
+        "imported": 0,
+        "existing": 0,
+        "failed": 0
+      }
+    },
+    {
+      "login": "dave",
+      "status": "skipped",
+      "reason": "the account is disabled",
+      "calendars": [],
+      "address_books": [],
+      "app_tokens": {
+        "imported": 0,
+        "existing": 0,
+        "failed": 0
+      }
+    }
+  ],
+  "shares": [
+    {
+      "owner": "alice",
+      "kind": "addressbook",
+      "collection": "friends",
+      "grantee": "user bob",
+      "access": "read-write",
+      "status": "created"
+    },
+    {
+      "owner": "alice",
+      "kind": "calendar",
+      "collection": "work",
+      "grantee": "group team",
+      "access": "read-only",
+      "status": "created"
+    },
+    {
+      "owner": "alice",
+      "kind": "calendar",
+      "collection": "work",
+      "grantee": "user bob",
+      "access": "read-write",
+      "status": "created"
+    },
+    {
+      "owner": "bob",
+      "kind": "calendar",
+      "collection": "projects",
+      "grantee": "user alice",
+      "access": "read-write",
+      "status": "created"
+    }
+  ],
+  "not_migrated": [
+    {
+      "what": "birthday calendar",
+      "owner": "admin",
+      "name": "contact_birthdays",
+      "detail": "Nextcloud generates it from the birthdays on contacts"
+    },
+    {
+      "what": "birthday calendar",
+      "owner": "alice",
+      "name": "contact_birthdays",
+      "detail": "Nextcloud generates it from the birthdays on contacts"
+    },
+    {
+      "what": "birthday calendar",
+      "owner": "bob",
+      "name": "contact_birthdays",
+      "detail": "Nextcloud generates it from the birthdays on contacts"
+    },
+    {
+      "what": "birthday calendar",
+      "owner": "system",
+      "name": "contact_birthdays",
+      "detail": "Nextcloud generates it from the birthdays on contacts"
+    },
+    {
+      "what": "calendar delegation",
+      "owner": "alice",
+      "name": "bob",
+      "detail": "read and write; set it up again in the new service"
+    },
+    {
+      "what": "calendar in the trash bin",
+      "owner": "alice",
+      "name": "scratch",
+      "detail": "1 object; restore the calendar in Nextcloud first to migrate it"
+    },
+    {
+      "what": "group share removed by a member",
+      "owner": "alice",
+      "name": "work",
+      "detail": "carol had removed the share to group team for themselves; the service shares it with the whole group"
+    },
+    {
+      "what": "objects in the trash bin",
+      "owner": "alice",
+      "name": "personal",
+      "detail": "1 object; restore it in Nextcloud first to migrate it"
+    },
+    {
+      "what": "public link",
+      "owner": "alice",
+      "name": "archive",
+      "detail": "recreate it in the new service if it is still needed"
+    },
+    {
+      "what": "subscription",
+      "owner": "alice",
+      "name": "Holidays",
+      "detail": "https://calendar.invalid/holidays.ics"
+    },
+    {
+      "what": "system address book",
+      "name": "system",
+      "detail": "Nextcloud generates it from the list of users"
+    },
+    {
+      "what": "task list",
+      "owner": "alice",
+      "name": "tasks",
+      "detail": "1 task; the service does not support tasks yet"
+    }
+  ],
+  "unmapped": [
+    {
+      "kind": "user",
+      "id": "admin",
+      "reason": "not found"
+    }
+  ],
+  "totals": {
+    "users": 5,
+    "users_skipped": 2,
+    "collections": 10,
+    "objects_added": 34,
+    "objects_failed": 0,
+    "tokens_imported": 3,
+    "shares_written": 4,
+    "not_migrated": 12,
+    "problems": 0
+  }
+}

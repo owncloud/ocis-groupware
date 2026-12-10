@@ -1,0 +1,42 @@
+User admin: skipped, no oCIS user for this login, its data is not migrated
+User alice (owner migrated-u-alice): created
+  calendar personal: created; 5 added, 0 unchanged
+  calendar work: created; 3 added, 0 unchanged
+  calendar archive: created; 2 added, 0 unchanged
+  address book contacts: created; 12 added, 0 unchanged
+  address book friends: created; 5 added, 0 unchanged
+  app tokens: 2 imported, 0 existing
+User bob (owner migrated-u-bob): created
+  calendar personal: created; 1 added, 0 unchanged
+  calendar projects: created; 2 added, 0 unchanged
+  address book contacts: created; 3 added, 0 unchanged
+  app tokens: 1 imported, 0 existing
+User carol (owner migrated-u-carol): created
+  calendar personal: created; 1 added, 0 unchanged
+  address book contacts: created; 0 added, 0 unchanged
+User dave: skipped, the account is disabled
+
+Shares
+  addressbook alice/friends with user bob (read-write): created
+  calendar alice/work with group team (read-only): created
+  calendar alice/work with user bob (read-write): created
+  calendar bob/projects with user alice (read-write): created
+
+Not migrated
+  birthday calendar admin/contact_birthdays: Nextcloud generates it from the birthdays on contacts
+  birthday calendar alice/contact_birthdays: Nextcloud generates it from the birthdays on contacts
+  birthday calendar bob/contact_birthdays: Nextcloud generates it from the birthdays on contacts
+  birthday calendar system/contact_birthdays: Nextcloud generates it from the birthdays on contacts
+  calendar delegation alice/bob: read and write; set it up again in the new service
+  calendar in the trash bin alice/scratch: 1 object; restore the calendar in Nextcloud first to migrate it
+  group share removed by a member alice/work: carol had removed the share to group team for themselves; the service shares it with the whole group
+  objects in the trash bin alice/personal: 1 object; restore it in Nextcloud first to migrate it
+  public link alice/archive: recreate it in the new service if it is still needed
+  subscription alice/Holidays: https://calendar.invalid/holidays.ics
+  system address book system: Nextcloud generates it from the list of users
+  task list alice/tasks: 1 task; the service does not support tasks yet
+
+Without an oCIS counterpart
+  user admin: not found
+
+Summary: 5 users (2 skipped), 10 collections, 34 objects added, 3 app tokens imported, 4 shares written, 12 not migrated, 0 problems

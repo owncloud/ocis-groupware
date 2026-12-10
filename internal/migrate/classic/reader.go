@@ -1,15 +1,26 @@
+// Package classic reads the data of a classic ownCloud 10 installation
+// straight from its database: users, groups, calendars with their events,
+// address books with their cards, calendar subscriptions, shares and app
+// tokens. It reads and never writes. MySQL, MariaDB and PostgreSQL are
+// supported behind the same Reader.
+//
+// The package returns what the database holds as package source types and
+// decides nothing about it. What to skip, how to map users and where data
+// goes is up to the runner in package migrate.
 package classic
 
 import (
 	"context"
 	"database/sql"
 	"fmt"
-	"regexp"
+	"strconv"
 	"strings"
-	"time"
 
 	_ "github.com/go-sql-driver/mysql" // registers "mysql"
 	_ "github.com/jackc/pgx/v5/stdlib" // registers "pgx"
+
+	"github.com/owncloud/ocis-groupware/internal/migrate/source"
+	"github.com/owncloud/ocis-groupware/internal/migrate/sqlquery"
 )
 
 // Driver names a supported database.
@@ -37,8 +48,6 @@ func ParseDriver(s string) (Driver, error) {
 // its configuration says otherwise.
 const DefaultTablePrefix = "oc_"
 
-var prefixPattern = regexp.MustCompile(`^[A-Za-z0-9_]*$`)
-
 // Option configures a Reader.
 type Option func(*Reader)
 
@@ -46,7 +55,8 @@ type Option func(*Reader)
 // dbtableprefix.
 func WithTablePrefix(p string) Option { return func(r *Reader) { r.prefix = p } }
 
-// Reader reads a classic database. It is safe for concurrent use.
+// Reader reads a classic database. It is safe for concurrent use and
+// implements migrate.Source.
 type Reader struct {
 	db     *sql.DB
 	driver Driver
@@ -87,11 +97,18 @@ func NewReader(db *sql.DB, driver Driver, opts ...Option) (*Reader, error) {
 	for _, o := range opts {
 		o(r)
 	}
-	if !prefixPattern.MatchString(r.prefix) {
+	if !sqlquery.ValidPrefix(r.prefix) {
 		return nil, fmt.Errorf("classic: table prefix %q has characters other than letters, digits and underscore", r.prefix)
 	}
 	return r, nil
 }
+
+// Name says what the Reader reads. The report words its texts with it.
+func (r *Reader) Name() string { return "classic" }
+
+// Skipped returns nothing: the runner knows what to leave out of a classic
+// installation.
+func (r *Reader) Skipped(context.Context) ([]source.Skipped, error) { return nil, nil }
 
 // Close releases the database handle.
 func (r *Reader) Close() error {
@@ -104,28 +121,7 @@ func (r *Reader) Close() error {
 // q expands {name} to the prefixed table name and ? to the driver's
 // placeholder.
 func (r *Reader) q(query string) string {
-	for {
-		i := strings.IndexByte(query, '{')
-		if i < 0 {
-			break
-		}
-		j := strings.IndexByte(query[i:], '}')
-		query = query[:i] + r.prefix + query[i+1:i+j] + query[i+j+1:]
-	}
-	if r.driver == Postgres {
-		var b strings.Builder
-		n := 0
-		for _, c := range query {
-			if c == '?' {
-				n++
-				fmt.Fprintf(&b, "$%d", n)
-				continue
-			}
-			b.WriteRune(c)
-		}
-		query = b.String()
-	}
-	return query
+	return sqlquery.Expand(query, r.prefix, r.driver == Postgres)
 }
 
 func (r *Reader) query(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
@@ -154,21 +150,14 @@ func (r *Reader) each(ctx context.Context, query string, args []any, fn func(*sq
 	return nil
 }
 
-func unixTime(v sql.NullInt64) time.Time {
-	if !v.Valid || v.Int64 <= 0 {
-		return time.Time{}
-	}
-	return time.Unix(v.Int64, 0).UTC()
-}
-
 // Users returns the accounts, ordered by id.
-func (r *Reader) Users(ctx context.Context) ([]User, error) {
-	var out []User
-	err := r.each(ctx, `SELECT user_id, display_name, email, state, backend FROM {accounts} ORDER BY user_id`, nil, func(rows *sql.Rows) error {
-		var u User
+func (r *Reader) Users(ctx context.Context) ([]source.User, error) {
+	var out []source.User
+	err := r.each(ctx, `SELECT user_id, display_name, email, state FROM {accounts} ORDER BY user_id`, nil, func(rows *sql.Rows) error {
+		var u source.User
 		var name, mail sql.NullString
 		var state int
-		if err := rows.Scan(&u.ID, &name, &mail, &state, &u.Backend); err != nil {
+		if err := rows.Scan(&u.ID, &name, &mail, &state); err != nil {
 			return err
 		}
 		u.DisplayName, u.Email = name.String, mail.String
@@ -182,11 +171,11 @@ func (r *Reader) Users(ctx context.Context) ([]User, error) {
 
 // Groups returns the groups with their members, ordered by id. Members that
 // the group tables list but no account matches are still returned.
-func (r *Reader) Groups(ctx context.Context) ([]Group, error) {
-	var out []Group
+func (r *Reader) Groups(ctx context.Context) ([]source.Group, error) {
+	var out []source.Group
 	idx := map[string]int{}
 	err := r.each(ctx, `SELECT gid FROM {groups} ORDER BY gid`, nil, func(rows *sql.Rows) error {
-		var g Group
+		var g source.Group
 		if err := rows.Scan(&g.ID); err != nil {
 			return err
 		}
@@ -206,7 +195,7 @@ func (r *Reader) Groups(ctx context.Context) ([]Group, error) {
 		if !ok {
 			idx[gid] = len(out)
 			i = len(out)
-			out = append(out, Group{ID: gid})
+			out = append(out, source.Group{ID: gid})
 		}
 		out[i].Members = append(out[i].Members, uid)
 		return nil
@@ -215,20 +204,22 @@ func (r *Reader) Groups(ctx context.Context) ([]Group, error) {
 }
 
 // Calendars returns every calendar, ordered by row id.
-func (r *Reader) Calendars(ctx context.Context) ([]Calendar, error) {
-	var out []Calendar
-	err := r.each(ctx, `SELECT id, principaluri, uri, displayname, description, calendarcolor, timezone, calendarorder, components, transparent, synctoken
+func (r *Reader) Calendars(ctx context.Context) ([]source.Calendar, error) {
+	var out []source.Calendar
+	err := r.each(ctx, `SELECT id, principaluri, uri, displayname, description, calendarcolor, timezone, calendarorder, components, transparent
 		FROM {calendars} ORDER BY id`, nil, func(rows *sql.Rows) error {
-		var c Calendar
+		var c source.Calendar
+		var id int64
 		var principal string
 		var name, desc, color, tz, comps sql.NullString
 		var transparent int
-		if err := rows.Scan(&c.ID, &principal, &c.URI, &name, &desc, &color, &tz, &c.Order, &comps, &transparent, &c.SyncToken); err != nil {
+		if err := rows.Scan(&id, &principal, &c.URI, &name, &desc, &color, &tz, &c.Order, &comps, &transparent); err != nil {
 			return err
 		}
-		owner, err := ParsePrincipal(principal)
+		c.ID = strconv.FormatInt(id, 10)
+		owner, err := source.ParsePrincipal(principal)
 		if err != nil {
-			return fmt.Errorf("calendar %d: %w", c.ID, err)
+			return fmt.Errorf("calendar %d: %w", id, err)
 		}
 		c.Owner, c.DisplayName, c.Description, c.Color, c.Timezone = owner, name.String, desc.String, color.String, tz.String
 		c.Transparent = transparent != 0
@@ -244,36 +235,39 @@ func (r *Reader) Calendars(ctx context.Context) ([]Calendar, error) {
 // CalendarObjects calls fn for each object of the calendar, in row order,
 // without holding them all in memory. A non-nil error from fn stops the
 // read and is returned.
-func (r *Reader) CalendarObjects(ctx context.Context, calendarID int64, fn func(Object) error) error {
-	return r.each(ctx, `SELECT uri, calendardata, etag, lastmodified, componenttype, uid, classification, size
-		FROM {calendarobjects} WHERE calendarid = ? ORDER BY id`, []any{calendarID}, func(rows *sql.Rows) error {
-		var o Object
+func (r *Reader) CalendarObjects(ctx context.Context, calendarID string, fn func(source.Object) error) error {
+	id, err := strconv.ParseInt(calendarID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("classic: calendar id %q: %w", calendarID, err)
+	}
+	return r.each(ctx, `SELECT uri, calendardata, etag, componenttype, uid, size
+		FROM {calendarobjects} WHERE calendarid = ? ORDER BY id`, []any{id}, func(rows *sql.Rows) error {
+		var o source.Object
 		var etag, typ, uid sql.NullString
-		var mod sql.NullInt64
-		var class sql.NullInt64
-		if err := rows.Scan(&o.URI, &o.Data, &etag, &mod, &typ, &uid, &class, &o.Size); err != nil {
+		if err := rows.Scan(&o.URI, &o.Data, &etag, &typ, &uid, &o.Size); err != nil {
 			return err
 		}
 		o.ETag, o.Type, o.UID = etag.String, typ.String, uid.String
-		o.LastModified, o.Classification = unixTime(mod), int(class.Int64)
 		return fn(o)
 	})
 }
 
 // AddressBooks returns every address book, ordered by row id. The system
 // address book, which lists all users, belongs to the system principal.
-func (r *Reader) AddressBooks(ctx context.Context) ([]AddressBook, error) {
-	var out []AddressBook
-	err := r.each(ctx, `SELECT id, principaluri, uri, displayname, description, synctoken FROM {addressbooks} ORDER BY id`, nil, func(rows *sql.Rows) error {
-		var b AddressBook
+func (r *Reader) AddressBooks(ctx context.Context) ([]source.AddressBook, error) {
+	var out []source.AddressBook
+	err := r.each(ctx, `SELECT id, principaluri, uri, displayname, description FROM {addressbooks} ORDER BY id`, nil, func(rows *sql.Rows) error {
+		var b source.AddressBook
+		var id int64
 		var principal string
 		var name, desc sql.NullString
-		if err := rows.Scan(&b.ID, &principal, &b.URI, &name, &desc, &b.SyncToken); err != nil {
+		if err := rows.Scan(&id, &principal, &b.URI, &name, &desc); err != nil {
 			return err
 		}
-		owner, err := ParsePrincipal(principal)
+		b.ID = strconv.FormatInt(id, 10)
+		owner, err := source.ParsePrincipal(principal)
 		if err != nil {
-			return fmt.Errorf("address book %d: %w", b.ID, err)
+			return fmt.Errorf("address book %d: %w", id, err)
 		}
 		b.Owner, b.DisplayName, b.Description = owner, name.String, desc.String
 		out = append(out, b)
@@ -283,36 +277,37 @@ func (r *Reader) AddressBooks(ctx context.Context) ([]AddressBook, error) {
 }
 
 // Cards calls fn for each card of the address book, in row order.
-func (r *Reader) Cards(ctx context.Context, addressBookID int64, fn func(Card) error) error {
-	return r.each(ctx, `SELECT uri, carddata, etag, lastmodified, size FROM {cards} WHERE addressbookid = ? ORDER BY id`,
-		[]any{addressBookID}, func(rows *sql.Rows) error {
-			var c Card
-			var etag sql.NullString
-			var mod sql.NullInt64
-			if err := rows.Scan(&c.URI, &c.Data, &etag, &mod, &c.Size); err != nil {
+func (r *Reader) Cards(ctx context.Context, addressBookID string, fn func(source.Card) error) error {
+	id, err := strconv.ParseInt(addressBookID, 10, 64)
+	if err != nil {
+		return fmt.Errorf("classic: address book id %q: %w", addressBookID, err)
+	}
+	return r.each(ctx, `SELECT uri, carddata, size FROM {cards} WHERE addressbookid = ? ORDER BY id`,
+		[]any{id}, func(rows *sql.Rows) error {
+			var c source.Card
+			if err := rows.Scan(&c.URI, &c.Data, &c.Size); err != nil {
 				return err
 			}
-			c.ETag, c.LastModified = etag.String, unixTime(mod)
 			return fn(c)
 		})
 }
 
 // Subscriptions returns the calendar subscriptions, ordered by row id.
-func (r *Reader) Subscriptions(ctx context.Context) ([]Subscription, error) {
-	var out []Subscription
-	err := r.each(ctx, `SELECT principaluri, uri, source, displayname, calendarcolor, calendarorder, refreshrate
+func (r *Reader) Subscriptions(ctx context.Context) ([]source.Subscription, error) {
+	var out []source.Subscription
+	err := r.each(ctx, `SELECT principaluri, uri, source, displayname
 		FROM {calendarsubscriptions} ORDER BY id`, nil, func(rows *sql.Rows) error {
-		var s Subscription
+		var s source.Subscription
 		var principal string
-		var src, name, color, rate sql.NullString
-		if err := rows.Scan(&principal, &s.URI, &src, &name, &color, &s.Order, &rate); err != nil {
+		var src, name sql.NullString
+		if err := rows.Scan(&principal, &s.URI, &src, &name); err != nil {
 			return err
 		}
-		owner, err := ParsePrincipal(principal)
+		owner, err := source.ParsePrincipal(principal)
 		if err != nil {
 			return fmt.Errorf("subscription %q: %w", s.URI, err)
 		}
-		s.Owner, s.Source, s.DisplayName, s.Color, s.RefreshRate = owner, src.String, name.String, color.String, rate.String
+		s.Owner, s.Source, s.DisplayName = owner, src.String, name.String
 		out = append(out, s)
 		return nil
 	})
@@ -322,29 +317,31 @@ func (r *Reader) Subscriptions(ctx context.Context) ([]Subscription, error) {
 // accessFromClassic maps the access column. Classic stores 2 for read-write
 // and 3 for read-only; anything else is treated as read-only so that an
 // unknown value never widens access.
-func accessFromClassic(v int) Access {
+func accessFromClassic(v int) source.Access {
 	if v == 2 {
-		return ReadWrite
+		return source.ReadWrite
 	}
-	return ReadOnly
+	return source.ReadOnly
 }
 
 // Shares returns the calendar and address book shares, ordered by row id.
-func (r *Reader) Shares(ctx context.Context) ([]Share, error) {
-	var out []Share
+func (r *Reader) Shares(ctx context.Context) ([]source.Share, error) {
+	var out []source.Share
 	err := r.each(ctx, `SELECT id, principaluri, type, access, resourceid, publicuri FROM {dav_shares} ORDER BY id`, nil, func(rows *sql.Rows) error {
-		var s Share
+		var s source.Share
+		var id, resource int64
 		var principal, kind string
 		var access int
 		var public sql.NullString
-		if err := rows.Scan(&s.ID, &principal, &kind, &access, &s.ResourceID, &public); err != nil {
+		if err := rows.Scan(&id, &principal, &kind, &access, &resource, &public); err != nil {
 			return err
 		}
-		target, err := ParsePrincipal(principal)
+		target, err := source.ParsePrincipal(principal)
 		if err != nil {
-			return fmt.Errorf("share %d: %w", s.ID, err)
+			return fmt.Errorf("share %d: %w", id, err)
 		}
-		s.Kind, s.Target, s.Access, s.PublicURI = ResourceKind(kind), target, accessFromClassic(access), public.String
+		s.Kind, s.Target, s.Access = source.ResourceKind(kind), target, accessFromClassic(access)
+		s.ResourceID, s.Public = strconv.FormatInt(resource, 10), public.String != ""
 		out = append(out, s)
 		return nil
 	})
@@ -356,16 +353,16 @@ func (r *Reader) Shares(ctx context.Context) ([]Share, error) {
 const permanentToken = 1
 
 // AppTokens returns the app passwords, ordered by row id.
-func (r *Reader) AppTokens(ctx context.Context) ([]AppToken, error) {
-	var out []AppToken
-	err := r.each(ctx, `SELECT uid, login_name, name, token, last_activity FROM {authtoken} WHERE type = ? ORDER BY id`,
+func (r *Reader) AppTokens(ctx context.Context) ([]source.AppToken, error) {
+	var out []source.AppToken
+	err := r.each(ctx, `SELECT uid, name, token, last_activity FROM {authtoken} WHERE type = ? ORDER BY id`,
 		[]any{permanentToken}, func(rows *sql.Rows) error {
-			var t AppToken
+			var t source.AppToken
 			var last sql.NullInt64
-			if err := rows.Scan(&t.User, &t.LoginName, &t.Name, &t.Digest, &last); err != nil {
+			if err := rows.Scan(&t.User, &t.Name, &t.Digest, &last); err != nil {
 				return err
 			}
-			t.LastActivity = unixTime(last)
+			t.LastActivity = sqlquery.UnixTime(last)
 			out = append(out, t)
 			return nil
 		})

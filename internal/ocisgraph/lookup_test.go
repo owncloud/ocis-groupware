@@ -103,3 +103,29 @@ func TestLookupRefusedToken(t *testing.T) {
 		t.Errorf("groups: %v", err)
 	}
 }
+
+func TestUsersByMail(t *testing.T) {
+	var gotPath, gotSearch string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotSearch = r.URL.Path, r.URL.Query().Get("$search")
+		// The search matches parts of addresses, so other users come back too.
+		_, _ = w.Write([]byte(`{"value":[
+			{"id":"u-1","displayName":"Ann","mail":"Ann@Example.org","onPremisesSamAccountName":"ann"},
+			{"id":"u-2","displayName":"Ann B","mail":"ann.b@example.org","onPremisesSamAccountName":"annb"},
+			{"displayName":"no id","mail":"ann@example.org"}]}`))
+	}))
+	defer srv.Close()
+
+	users, err := newClient(t, srv.URL).UsersByMail(context.Background(), "adm", "ann@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/graph/v1.0/users" || gotSearch != `"ann@example.org"` {
+		t.Errorf("request: %q %q", gotPath, gotSearch)
+	}
+	// Addresses compare without regard to case.
+	want := []User{{ID: "u-1", Username: "ann", DisplayName: "Ann", Mail: "Ann@Example.org"}}
+	if !reflect.DeepEqual(users, want) {
+		t.Errorf("users = %+v, want %+v", users, want)
+	}
+}

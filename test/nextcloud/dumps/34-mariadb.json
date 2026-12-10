@@ -1,0 +1,53 @@
+{
+  "version": "34.0.6",
+  "database": "mariadb",
+  "secret": "fixture-secret-4c8e1a6b9d2f7035",
+  "users": [
+    {"name": "alice", "password": "alice-pass-7d1e", "groups": ["staff"], "enabled": true},
+    {"name": "bob", "password": "bob-pass-7d1e", "groups": ["staff"], "enabled": true},
+    {"name": "carol", "password": "carol-pass-7d1e", "groups": ["team"], "enabled": true},
+    {"name": "dave", "password": "dave-pass-7d1e", "groups": ["team"], "enabled": false}
+  ],
+  "app_tokens": [
+    {"user": "alice", "name": "Phone One", "token": "ovFpFh9IsbnvptJHRbBaSYGYR0XhvZ2WDoLlDEceit8yfqS4ocyYLPNV2wEo0Y49EfrPqOjA", "sha512": "c13e7502400c05986d0ca98b890a3330b8d9df4bcdb993d7323be933c7192a3f357a3d7011f8fa9568d064d0aa67d9c0394ba471ba9f517b1aac60267a5aad0e"},
+    {"user": "alice", "name": "DAVx5 on Pixel", "token": "DqiUBf6P0rVL8DkyrWSiawC0XVdfQJYVWLG0TBIbWPiEa6Ib8oFR1Gw878QK2SE2JTbZYxB3", "sha512": "f637b4cf4c85070e732bd892583de4671862af743ef3b10bbb99a1eda6c5abfc1a09c6342c49bcbd659bccbf625298e2c7a2a48b80450dcfd16af5919e207548"},
+    {"user": "bob", "name": "Thunderbird", "token": "yXmNnmn7LYkoJgxfdYwGWs4kmJMxTlP8IU8sg2BPDgv8oghDwHNos1qHybP1BqOv3uzNdhXH", "sha512": "890eb30dae2f077eed3695631481d53a58a74d4e67ff99637ca16dcecf65df2597ef571749b3925f6a3aa42229ed5e3e4c2830715ad69daac3cc44e27c4d0d31"}
+  ],
+  "rows": {
+    "oc_users": 5,
+    "oc_accounts": 5,
+    "oc_groups": 3,
+    "oc_group_user": 5,
+    "oc_preferences": 43,
+    "oc_calendars": 13,
+    "oc_calendarobjects": 22,
+    "oc_calendarchanges": 25,
+    "oc_calendarsubscriptions": 1,
+    "oc_calendars_federated": 0,
+    "oc_schedulingobjects": 0,
+    "oc_dav_shares": 6,
+    "oc_dav_cal_proxy": 1,
+    "oc_dav_absence": 0,
+    "oc_properties": 0,
+    "oc_addressbooks": 6,
+    "oc_cards": 23,
+    "oc_cards_properties": 130,
+    "oc_addressbookchanges": 35,
+    "oc_authtoken": 3
+  },
+  "calendars": {
+    "principals/system/system/contact_birthdays": {"objects": 0, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/admin/contact_birthdays": {"objects": 0, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/admin/personal": {"objects": 1, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/alice/archive": {"objects": 2, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/alice/contact_birthdays": {"objects": 4, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/alice/personal": {"objects": 5, "trashed_objects": 1, "in_trash": 0},
+    "principals/users/alice/scratch": {"objects": 1, "trashed_objects": 0, "in_trash": 1},
+    "principals/users/alice/tasks": {"objects": 1, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/alice/work": {"objects": 3, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/bob/contact_birthdays": {"objects": 0, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/bob/personal": {"objects": 1, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/bob/projects": {"objects": 2, "trashed_objects": 0, "in_trash": 0},
+    "principals/users/carol/personal": {"objects": 1, "trashed_objects": 0, "in_trash": 0}
+  }
+}

@@ -116,3 +116,21 @@ tasks:
     desc: Remove the classic test instances and their volumes
     cmds:
       - docker compose -f test/classic/compose.yml --profile postgres down -v
+
+  nextcloud:up:
+    desc: Start the Nextcloud test instances (MariaDB twice, PostgreSQL, SQLite) on ports 18090 to 18093
+    cmds:
+      - docker compose -f test/nextcloud/compose.yml --profile mariadb --profile postgres --profile sqlite up -d --wait
+
+  nextcloud:seed:
+    desc: Seed the running Nextcloud instances and rewrite test/nextcloud/dumps
+    cmds:
+      - NEXTCLOUD_DB=mariadb test/nextcloud/seed.sh
+      - NEXTCLOUD_DB=mariadb-prev test/nextcloud/seed.sh
+      - NEXTCLOUD_DB=postgres test/nextcloud/seed.sh
+      - NEXTCLOUD_DB=sqlite test/nextcloud/seed.sh
+
+  nextcloud:down:
+    desc: Remove the Nextcloud test instances and their volumes
+    cmds:
+      - docker compose -f test/nextcloud/compose.yml --profile mariadb --profile postgres --profile sqlite down -v

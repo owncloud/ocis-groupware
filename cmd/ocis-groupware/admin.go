@@ -39,7 +39,7 @@ The command talks to the running service over its admin socket, so the
 configuration (--config, GROUPWARE_DATA_DIR, GROUPWARE_ADMIN_SOCKET) must name
 the same data directory as the service.
 
-` + migrateUsage
+` + migrateUsage + "\n" + nextcloudUsage
 
 // adminCommand is a parsed admin command line.
 type adminCommand struct {
@@ -54,7 +54,7 @@ type adminCommand struct {
 	// leaseMaxAge is the identity lease from the configuration, which the
 	// list uses to mark who is past it.
 	leaseMaxAge time.Duration
-	// migrate is set for "migrate classic".
+	// migrate is set for "migrate classic" and "migrate nextcloud".
 	migrate *migrateOptions
 }
 

@@ -7,7 +7,9 @@ move, what to check afterwards, what does not come along and how to go back.
 
 The command is described in [classic-migrate.md](classic-migrate.md), the mapping
 of users in [classic-user-mapping.md](classic-user-mapping.md) and the routing in
-[routing.md](routing.md). This page puts them in order.
+[routing.md](routing.md). This page puts them in order. A Nextcloud installation
+moves the same way, with `admin migrate nextcloud`; see
+[Moving from Nextcloud](#moving-from-nextcloud).
 
 ## What you get
 
@@ -213,6 +215,35 @@ the calendars as `.ics` and the address books as `.vcf` files (see Import and
 export in the README) and import them into the classic server by hand. Devices do a
 full resync in both directions, since the sync tokens of the two servers do not
 match.
+
+## Moving from Nextcloud
+
+Nextcloud keeps its calendars and contacts in the same SabreDAV tables and serves
+them under the same `/remote.php/dav` addresses, so the guide above applies with
+these changes. The command is described in [nextcloud-migrate.md](nextcloud-migrate.md)
+and the schema it reads in [nextcloud-database.md](nextcloud-database.md).
+
+- Run `ocis-groupware admin migrate nextcloud`. The database can be MySQL, MariaDB,
+  PostgreSQL or SQLite (`--db-type sqlite --db-dsn <path of the .db file>`), so a
+  small installation needs no export.
+- Put Nextcloud into maintenance mode (`occ maintenance:mode --on`) instead of the
+  classic one.
+- `GROUPWARE_LEGACY_TOKEN_SECRET` is the `secret` in the Nextcloud `config.php`. Only
+  permanent app passwords are imported.
+- A Nextcloud user id that is not the oCIS login, which is common with LDAP, is
+  found through the e-mail address when oCIS has the same one. Their app passwords
+  are not imported, so their devices need new ones. Give the rest, and anyone
+  whose app passwords should carry over, in a `--users` file with the header
+  `nextcloud_id,ocis_id`. A device that holds an
+  address with the old user id has to be set up again, as in the classic case.
+- The trash bin, calendar delegation, federated calendars and shares, out-of-office
+  periods and shares to teams are not copied, in addition to what the classic move
+  leaves behind. Calendars that hold only tasks are not created; those with events
+  and tasks arrive without the tasks. The report lists all of it.
+- A group share that a member removed for themselves is copied to the whole group,
+  and the report names that member.
+- The tested versions are listed in
+  [nextcloud-migrate.md](nextcloud-migrate.md#tested-versions).
 
 ## Ingress snippets for the classic URLs
 
