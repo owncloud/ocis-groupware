@@ -12,6 +12,7 @@ import (
 
 	"github.com/owncloud/ocis-groupware/internal/migrate/classic"
 	"github.com/owncloud/ocis-groupware/internal/migrate/classic/classictest"
+	"github.com/owncloud/ocis-groupware/internal/migrate/source"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 )
 
@@ -39,7 +40,7 @@ func TestMigrateTheClassicFixture(t *testing.T) {
 			t.Fatalf("alice/work = %+v, %v", c, err)
 		}
 		var checked int
-		err = r.CalendarObjects(ctx, calendarID(t, r, "alice", "work"), func(o classic.Object) error {
+		err = r.CalendarObjects(ctx, calendarID(t, r, "alice", "work"), func(o source.Object) error {
 			got, err := e.st.GetObject(ctx, work, o.URI)
 			if err != nil {
 				return err
@@ -168,7 +169,7 @@ func TestFixtureRunForOneUser(t *testing.T) {
 	})
 }
 
-func calendarID(t *testing.T, r *classic.Reader, owner, uri string) int64 {
+func calendarID(t *testing.T, r *classic.Reader, owner, uri string) string {
 	t.Helper()
 	cals, err := r.Calendars(context.Background())
 	if err != nil {
@@ -180,7 +181,7 @@ func calendarID(t *testing.T, r *classic.Reader, owner, uri string) int64 {
 		}
 	}
 	t.Fatalf("no calendar %s/%s", owner, uri)
-	return 0
+	return ""
 }
 
 func groupIDs(id principals.Identity) []string {

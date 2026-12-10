@@ -1,4 +1,4 @@
-package classic
+package source
 
 import "testing"
 
@@ -22,20 +22,6 @@ func TestParsePrincipal(t *testing.T) {
 		got, err := ParsePrincipal(tt.in)
 		if (err == nil) != tt.ok || got != tt.want {
 			t.Errorf("ParsePrincipal(%q) = %v, %v; want %v ok=%v", tt.in, got, err, tt.want, tt.ok)
-		}
-	}
-}
-
-func TestOpenRejectsUnknownPrefix(t *testing.T) {
-	if _, err := NewReader(nil, MySQL, WithTablePrefix("oc_; DROP")); err == nil {
-		t.Fatal("a table prefix with SQL in it was accepted")
-	}
-}
-
-func TestAccessFromClassic(t *testing.T) {
-	for in, want := range map[int]Access{2: ReadWrite, 3: ReadOnly, 4: ReadOnly} {
-		if got := accessFromClassic(in); got != want {
-			t.Errorf("accessFromClassic(%d) = %v, want %v", in, got, want)
 		}
 	}
 }

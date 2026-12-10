@@ -26,8 +26,8 @@ type Report struct {
 	Users  []*UserReport `json:"users"`
 	// Shares lists the shares that were looked at.
 	Shares []ShareReport `json:"shares"`
-	// NotMigrated lists what classic holds and the service does not take
-	// over: public links, subscriptions and generated data.
+	// NotMigrated lists what the source holds and the service does not take
+	// over, such as public links, subscriptions and generated data.
 	NotMigrated []NotMigrated `json:"not_migrated"`
 	// Unmapped lists the users and groups that oCIS does not know. What
 	// belongs to them is skipped.
@@ -36,8 +36,12 @@ type Report struct {
 	// display name rather than by the CSV file. Shares to these groups
 	// reach whoever is in the oCIS group with that name, so check them.
 	GroupsByName []string `json:"groups_matched_by_name,omitempty"`
-	Warnings     []string `json:"warnings,omitempty"`
-	Totals       Totals   `json:"totals"`
+	// UsersByMail lists the users mapped to oCIS by e-mail address. Their
+	// app tokens are not imported, since a user can set any address in
+	// some sources.
+	UsersByMail []string `json:"users_matched_by_email,omitempty"`
+	Warnings    []string `json:"warnings,omitempty"`
+	Totals      Totals   `json:"totals"`
 
 	index map[string]*UserReport
 }
@@ -335,6 +339,12 @@ func (r *Report) WriteText(w io.Writer) error {
 		b.WriteString("\nGroups matched to oCIS by display name\n")
 		for _, g := range r.GroupsByName {
 			fmt.Fprintf(&b, "  %s\n", g)
+		}
+	}
+	if len(r.UsersByMail) > 0 {
+		b.WriteString("\nUsers matched to oCIS by e-mail address\n")
+		for _, u := range r.UsersByMail {
+			emit(&b, "  %s: app passwords not imported; devices need a new app password\n", u)
 		}
 	}
 	if len(r.Warnings) > 0 {

@@ -11,7 +11,7 @@ check the result, and what the directory does not hold.
 |---|---|
 | `format-version`, `lock` | The layout version and the lock file. See [format.md](format.md) |
 | `owners/<owner>/calendars/`, `owners/<owner>/addressbooks/` | The calendars and address books, one directory per collection, as plain files |
-| `owners/<owner>/principal.json` | The user: name, oCIS id, group snapshot, whether the user is disabled |
+| `owners/<owner>/principal.json` | The user: name, oCIS id, group snapshot, whether the user is disabled, and for a migrated user the source account it came from |
 | `owners/<owner>/app_passwords.json` | The user's app passwords, as bcrypt hashes |
 | `owners/<owner>/shares.json`, `shared_with_me.json` | The shares the user made, and the user's own display overrides for collections shared with them |
 | `admin.sock` | The admin socket. It exists only while the service runs |

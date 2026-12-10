@@ -74,6 +74,15 @@ For every enabled classic user that maps to an oCIS user:
 A user who has signed in to the service already is found by oCIS id, and the data
 is added to what they have.
 
+Classic users of one run that map to the same oCIS user are not migrated, since
+they would share a principal. Each is skipped with the reason
+`maps to the same oCIS user as <others>; give each the right oCIS id in a --users file`.
+The principal also records the classic user it was migrated from. A later run,
+for example with `--user`, treats any other classic user who maps to the same
+oCIS user as unmapped: that user is skipped, and so are the shares to them. A
+share recipient whose oCIS user has no principal in the service yet is not
+checked.
+
 Until a migrated user opens oCIS Web once, they do not see over DAV the
 collections that were shared with their groups. Ask users to sign in to oCIS
 after the migration.
@@ -94,6 +103,11 @@ The report lists these:
 Account passwords are not migrated either. Devices that signed in with the
 account password need an app password. The trashbin, deleted calendars and the
 scheduling inbox and outbox are not read.
+
+The service does not hide the details of private or confidential events
+(`CLASS:PRIVATE`, `CLASS:CONFIDENTIAL`) from the people a calendar is shared
+with, as ownCloud does. They see the whole event. Before migrating, look at the
+shared calendars that hold such events.
 
 ## Running it
 

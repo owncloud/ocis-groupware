@@ -107,6 +107,36 @@ func (r *Registry) ImportLegacyToken(ctx context.Context, owner, name, digest st
 	return rec.appPassword(), nil
 }
 
+// LegacyToken is an imported app token that never signed in.
+type LegacyToken struct {
+	ID, Name string
+	// Digest is the hex of sha512(token . secret), as imported.
+	Digest string
+}
+
+// UnusedLegacyTokens returns the principal's imported app tokens that never
+// signed in, in the order they were imported. Only these still need the
+// legacy secret: a token that signed in once has a bcrypt hash. It returns
+// ErrNotFound for an unknown principal and ErrDisabled for a disabled one.
+func (r *Registry) UnusedLegacyTokens(owner string) ([]LegacyToken, error) {
+	if err := r.enabled(owner); err != nil {
+		return nil, fmt.Errorf("principals: list legacy tokens: %w", err)
+	}
+	set := r.appSet(owner)
+	set.mu.Lock()
+	defer set.mu.Unlock()
+	if err := r.loadAppPasswords(owner, set); err != nil {
+		return nil, err
+	}
+	var out []LegacyToken
+	for _, rec := range set.records {
+		if rec.LegacySHA512 != "" {
+			out = append(out, LegacyToken{ID: rec.ID, Name: rec.Name, Digest: rec.LegacySHA512})
+		}
+	}
+	return out, nil
+}
+
 // matchLegacy returns the id of the imported token whose digest matches
 // password, or "". It compares every imported token, each in constant time.
 func (r *Registry) matchLegacy(records []appRecord, password string) string {

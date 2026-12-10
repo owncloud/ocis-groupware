@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/owncloud/ocis-groupware/internal/migrate/source"
 )
 
 func TestReaderUsersAndGroups(t *testing.T) {
@@ -20,7 +22,7 @@ func TestReaderUsersAndGroups(t *testing.T) {
 		if len(users) != fx.Rows["oc_accounts"] {
 			t.Fatalf("%d users, want %d", len(users), fx.Rows["oc_accounts"])
 		}
-		by := map[string]User{}
+		by := map[string]source.User{}
 		for _, u := range users {
 			by[u.ID] = u
 		}
@@ -56,19 +58,19 @@ func TestReaderCalendars(t *testing.T) {
 		if len(cals) != fx.Rows["oc_calendars"] {
 			t.Fatalf("%d calendars, want %d", len(cals), fx.Rows["oc_calendars"])
 		}
-		byKey := map[string]Calendar{}
+		byKey := map[string]source.Calendar{}
 		for _, c := range cals {
 			byKey[c.Owner.Name+"/"+c.URI] = c
 		}
 		work := byKey["alice/work"]
-		if work.DisplayName != "Work" || work.Color != "#1d2d44" || work.Owner.Kind != PrincipalUser ||
+		if work.DisplayName != "Work" || work.Color != "#1d2d44" || work.Owner.Kind != source.PrincipalUser ||
 			fmt.Sprint(work.Components) != "[VEVENT]" {
 			t.Errorf("alice/work = %+v", work)
 		}
 		if got := byKey["alice/archive"].DisplayName; got != "Archiv 2024 (ä)" {
 			t.Errorf("archive name = %q", got)
 		}
-		if sys := byKey["system/contact_birthdays"]; sys.Owner.Kind != PrincipalSystem {
+		if sys := byKey["system/contact_birthdays"]; sys.Owner.Kind != source.PrincipalSystem {
 			t.Errorf("system calendar = %+v", sys)
 		}
 
@@ -78,7 +80,7 @@ func TestReaderCalendars(t *testing.T) {
 		birthdays := 0
 		for _, c := range cals {
 			n := 0
-			err := r.CalendarObjects(ctx, c.ID, func(o Object) error {
+			err := r.CalendarObjects(ctx, c.ID, func(o source.Object) error {
 				n++
 				if int64(len(o.Data)) != o.Size {
 					return fmt.Errorf("%s: %d bytes, size column says %d", o.URI, len(o.Data), o.Size)
@@ -120,7 +122,7 @@ func TestReaderContacts(t *testing.T) {
 		total := 0
 		for _, b := range books {
 			n := 0
-			err := r.Cards(ctx, b.ID, func(c Card) error {
+			err := r.Cards(ctx, b.ID, func(c source.Card) error {
 				n++
 				if !strings.HasPrefix(string(c.Data), "BEGIN:VCARD") || int64(len(c.Data)) != c.Size {
 					return fmt.Errorf("odd card %s", c.URI)
@@ -148,13 +150,13 @@ func TestReaderSharesAndSubscriptions(t *testing.T) {
 	eachDatabase(t, func(t *testing.T, r *Reader, fx fixtureInfo) {
 		ctx := context.Background()
 		cals, _ := r.Calendars(ctx)
-		name := map[int64]string{}
+		name := map[string]string{}
 		for _, c := range cals {
-			name[c.ID] = c.Owner.Name + "/" + c.URI
+			name["calendar"+c.ID] = c.Owner.Name + "/" + c.URI
 		}
 		books, _ := r.AddressBooks(ctx)
 		for _, b := range books {
-			name[-b.ID] = b.Owner.Name + "/" + b.URI
+			name["addressbook"+b.ID] = b.Owner.Name + "/" + b.URI
 		}
 		shares, err := r.Shares(ctx)
 		if err != nil {
@@ -165,16 +167,10 @@ func TestReaderSharesAndSubscriptions(t *testing.T) {
 		}
 		got := map[string]bool{}
 		for _, s := range shares {
-			key := name[s.ResourceID]
-			if s.Kind == ResourceAddressBook {
-				key = name[-s.ResourceID]
-			}
+			key := name[string(s.Kind)+s.ResourceID]
 			desc := fmt.Sprintf("%s %s -> %s:%s %s", s.Kind, key, s.Target.Kind, s.Target.Name, s.Access)
-			if s.PublicURI != "" {
+			if s.Public {
 				desc = fmt.Sprintf("%s %s public %s", s.Kind, key, s.Access)
-				if len(s.PublicURI) < 8 {
-					t.Errorf("public uri %q", s.PublicURI)
-				}
 			}
 			got[desc] = true
 		}
@@ -193,7 +189,7 @@ func TestReaderSharesAndSubscriptions(t *testing.T) {
 		}
 		public := 0
 		for _, s := range shares {
-			if s.PublicURI != "" {
+			if s.Public {
 				public++
 			}
 		}

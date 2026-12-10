@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -345,5 +346,33 @@ func TestListShowsLegacyTokens(t *testing.T) {
 	list, err := f.r.ListAppPasswords("sub-1")
 	if err != nil || len(list) != 1 || list[0].Name != f.tokens[0].Name {
 		t.Fatalf("list = %+v, %v", list, err)
+	}
+}
+
+func TestUnusedLegacyTokens(t *testing.T) {
+	f := newLegacyFixture(t)
+	if got, err := f.r.UnusedLegacyTokens("sub-1"); err != nil || len(got) != 0 {
+		t.Fatalf("before the import: %v, %v", got, err)
+	}
+	a := f.importToken(t, 0)
+	b := f.importToken(t, 1)
+	if _, _, err := f.r.IssueAppPassword(context.Background(), "sub-1", "own", 0); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.r.UnusedLegacyTokens("sub-1")
+	want := []LegacyToken{
+		{ID: a.ID, Name: f.tokens[0].Name, Digest: f.tokens[0].SHA512},
+		{ID: b.ID, Name: f.tokens[1].Name, Digest: f.tokens[1].SHA512},
+	}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("after the import: %+v, %v", got, err)
+	}
+	// A token that signed in has a bcrypt hash and no digest any more.
+	mustVerify(t, f.r, "alice", f.tokens[0].Token, "sub-1")
+	if got, err := f.r.UnusedLegacyTokens("sub-1"); err != nil || !slices.Equal(got, want[1:]) {
+		t.Fatalf("after a sign-in: %+v, %v", got, err)
+	}
+	if _, err := f.r.UnusedLegacyTokens("nobody"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown owner: %v", err)
 	}
 }

@@ -6,18 +6,21 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/owncloud/ocis-groupware/internal/migrate/classic"
+	"github.com/owncloud/ocis-groupware/internal/migrate/source"
 	"github.com/owncloud/ocis-groupware/internal/sharing"
 )
 
 // listNotMigrated records what is left behind on purpose. Data that belongs
 // to a user is listed when the user is in scope; what belongs to the system
-// or to a group is listed only on a run for everyone.
-func (r *runner) listNotMigrated(cals []classic.Calendar, books []classic.AddressBook, subs []classic.Subscription,
-	shares []classic.Share, inScope map[string]bool, filtered bool) {
+// or to a group is listed only on a run for everyone. The source's own
+// entries name their owner without saying what kind of principal it is, so
+// on a run for some users they are listed only when the owner is one of
+// those users.
+func (r *runner) listNotMigrated(cals []source.Calendar, books []source.AddressBook, subs []source.Subscription,
+	shares []source.Share, skipped []source.Skipped, inScope map[string]bool, filtered bool) {
 	add := func(n NotMigrated) { r.report.NotMigrated = append(r.report.NotMigrated, n) }
-	relevant := func(p classic.Principal) bool {
-		if p.Kind == classic.PrincipalUser {
+	relevant := func(p source.Principal) bool {
+		if p.Kind == source.PrincipalUser {
 			return inScope[p.Name]
 		}
 		return !filtered
@@ -26,22 +29,22 @@ func (r *runner) listNotMigrated(cals []classic.Calendar, books []classic.Addres
 		switch {
 		case !relevant(c.Owner):
 		case c.URI == birthdayCalendar:
-			add(NotMigrated{What: "birthday calendar", Owner: c.Owner.Name, Name: c.URI, Detail: "classic generates it from the birthdays on contacts"})
-		case c.Owner.Kind != classic.PrincipalUser:
+			add(NotMigrated{What: "birthday calendar", Owner: c.Owner.Name, Name: c.URI, Detail: r.name() + " generates it from the birthdays on contacts"})
+		case c.Owner.Kind != source.PrincipalUser:
 			add(NotMigrated{What: "calendar of a " + string(c.Owner.Kind), Owner: c.Owner.Name, Name: c.URI, Detail: "only users own data here"})
 		case !r.knownUser(c.Owner.Name):
-			add(NotMigrated{What: "calendar", Owner: c.Owner.Name, Name: c.URI, Detail: "the owner is not an account of the classic installation"})
+			add(NotMigrated{What: "calendar", Owner: c.Owner.Name, Name: c.URI, Detail: "the owner is not an account of the " + r.name() + " installation"})
 		}
 	}
 	for _, b := range books {
 		switch {
 		case !relevant(b.Owner):
-		case b.Owner.Kind == classic.PrincipalSystem:
-			add(NotMigrated{What: "system address book", Name: b.URI, Detail: "classic generates it from the list of users"})
-		case b.Owner.Kind != classic.PrincipalUser:
+		case b.Owner.Kind == source.PrincipalSystem:
+			add(NotMigrated{What: "system address book", Name: b.URI, Detail: r.name() + " generates it from the list of users"})
+		case b.Owner.Kind != source.PrincipalUser:
 			add(NotMigrated{What: "address book of a " + string(b.Owner.Kind), Owner: b.Owner.Name, Name: b.URI, Detail: "only users own data here"})
 		case !r.knownUser(b.Owner.Name):
-			add(NotMigrated{What: "address book", Owner: b.Owner.Name, Name: b.URI, Detail: "the owner is not an account of the classic installation"})
+			add(NotMigrated{What: "address book", Owner: b.Owner.Name, Name: b.URI, Detail: "the owner is not an account of the " + r.name() + " installation"})
 		}
 	}
 	for _, s := range subs {
@@ -54,53 +57,63 @@ func (r *runner) listNotMigrated(cals []classic.Calendar, books []classic.Addres
 		}
 	}
 	for _, s := range shares {
-		if s.PublicURI == "" {
+		if !s.Public {
 			continue
 		}
 		name, owner, ok := resourceName(s, cals, books)
 		if !ok || !relevant(owner) {
 			continue
 		}
+		if s.Federated {
+			add(NotMigrated{What: "federated share", Owner: owner.Name, Name: name, Detail: "the recipient is a user of another server, which the service cannot share with"})
+			continue
+		}
 		add(NotMigrated{What: "public link", Owner: owner.Name, Name: name, Detail: "recreate it in the new service if it is still needed"})
+	}
+	for _, s := range skipped {
+		if filtered && !inScope[s.Owner] {
+			continue
+		}
+		add(NotMigrated{What: s.What, Owner: s.Owner, Name: s.Name, Detail: s.Detail})
 	}
 }
 
 func (r *runner) knownUser(id string) bool { _, ok := r.users[id]; return ok }
 
-func resourceName(s classic.Share, cals []classic.Calendar, books []classic.AddressBook) (string, classic.Principal, bool) {
+func resourceName(s source.Share, cals []source.Calendar, books []source.AddressBook) (string, source.Principal, bool) {
 	switch s.Kind {
-	case classic.ResourceCalendar:
+	case source.ResourceCalendar:
 		for _, c := range cals {
 			if c.ID == s.ResourceID {
 				return c.URI, c.Owner, true
 			}
 		}
-	case classic.ResourceAddressBook:
+	case source.ResourceAddressBook:
 		for _, b := range books {
 			if b.ID == s.ResourceID {
 				return b.URI, b.Owner, true
 			}
 		}
 	}
-	return "", classic.Principal{}, false
+	return "", source.Principal{}, false
 }
 
 // migrateShares writes the shares of the collections that were copied. A
 // share is added to what the collection has: members that someone gave
 // access since an earlier run stay.
-func (r *runner) migrateShares(ctx context.Context, shares []classic.Share, cals []classic.Calendar, books []classic.AddressBook, inScope map[string]bool) error {
+func (r *runner) migrateShares(ctx context.Context, shares []source.Share, cals []source.Calendar, books []source.AddressBook, inScope map[string]bool) error {
 	for _, s := range shares {
-		if s.PublicURI != "" {
+		if s.Public {
 			continue
 		}
 		name, owner, ok := resourceName(s, cals, books)
-		if !ok || owner.Kind != classic.PrincipalUser || !inScope[owner.Name] {
+		if !ok || owner.Kind != source.PrincipalUser || !inScope[owner.Name] {
 			continue
 		}
 		rep := ShareReport{Owner: owner.Name, Kind: string(s.Kind), Collection: name, Access: string(s.Access)}
 		var tg target
 		var have bool
-		if s.Kind == classic.ResourceCalendar {
+		if s.Kind == source.ResourceCalendar {
 			tg, have = r.cals[s.ResourceID]
 		} else {
 			tg, have = r.books[s.ResourceID]
@@ -108,14 +121,14 @@ func (r *runner) migrateShares(ctx context.Context, shares []classic.Share, cals
 
 		var member sharing.Member
 		switch s.Target.Kind {
-		case classic.PrincipalUser:
+		case source.PrincipalUser:
 			rep.Grantee = "user " + s.Target.Name
 			member.Type = sharing.User
 			member.ID, member.Name = r.ids.Users[s.Target.Name], s.Target.Name
 			if u, ok := r.users[s.Target.Name]; ok && u.DisplayName != "" {
 				member.Name = u.DisplayName
 			}
-		case classic.PrincipalGroup:
+		case source.PrincipalGroup:
 			rep.Grantee = "group " + s.Target.Name
 			member.Type = sharing.Group
 			member.ID, member.Name = r.ids.Groups[s.Target.Name], s.Target.Name
@@ -126,7 +139,7 @@ func (r *runner) migrateShares(ctx context.Context, shares []classic.Share, cals
 			continue
 		}
 		member.Access = sharing.Read
-		if s.Access == classic.ReadWrite {
+		if s.Access == source.ReadWrite {
 			member.Access = sharing.ReadWrite
 		}
 
@@ -141,8 +154,23 @@ func (r *runner) migrateShares(ctx context.Context, shares []classic.Share, cals
 			}
 		}
 		r.report.Shares = append(r.report.Shares, rep)
+		if member.Type == sharing.Group && rep.Status != StatusSkipped && rep.Status != StatusFailed {
+			r.reportExcluded(owner.Name, name, s)
+		}
 	}
 	return nil
+}
+
+// reportExcluded names the members who had removed a group share for
+// themselves. The service shares with a group as a whole, so they get the
+// collection again.
+func (r *runner) reportExcluded(owner, collection string, s source.Share) {
+	for _, m := range s.ExcludedMembers {
+		r.report.NotMigrated = append(r.report.NotMigrated, NotMigrated{
+			What: "group share removed by a member", Owner: owner, Name: collection,
+			Detail: m + " had removed the share to group " + s.Target.Name + " for themselves; the service shares it with the whole group",
+		})
+	}
 }
 
 func (r *runner) grant(ctx context.Context, tg target, m sharing.Member, rep *ShareReport) error {

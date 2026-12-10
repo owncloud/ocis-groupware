@@ -14,8 +14,8 @@ import (
 	"github.com/LukasHirt/groupkit/store/filestore"
 	"golang.org/x/crypto/bcrypt"
 
-	"github.com/owncloud/ocis-groupware/internal/migrate/classic"
 	"github.com/owncloud/ocis-groupware/internal/migrate/idmap"
+	"github.com/owncloud/ocis-groupware/internal/migrate/source"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 	"github.com/owncloud/ocis-groupware/internal/sharing"
 )
@@ -101,29 +101,29 @@ func csvMapper(t *testing.T, users, groups []string) *idmap.Mapper {
 
 // fakeSource is an in-memory classic installation.
 type fakeSource struct {
-	users   []classic.User
-	groups  []classic.Group
-	cals    []classic.Calendar
-	objects map[int64][]classic.Object
-	books   []classic.AddressBook
-	cards   map[int64][]classic.Card
-	subs    []classic.Subscription
-	shares  []classic.Share
-	tokens  []classic.AppToken
+	users   []source.User
+	groups  []source.Group
+	cals    []source.Calendar
+	objects map[string][]source.Object
+	books   []source.AddressBook
+	cards   map[string][]source.Card
+	subs    []source.Subscription
+	shares  []source.Share
+	tokens  []source.AppToken
 }
 
-func (f *fakeSource) Users(context.Context) ([]classic.User, error)         { return f.users, nil }
-func (f *fakeSource) Groups(context.Context) ([]classic.Group, error)       { return f.groups, nil }
-func (f *fakeSource) Calendars(context.Context) ([]classic.Calendar, error) { return f.cals, nil }
-func (f *fakeSource) AddressBooks(context.Context) ([]classic.AddressBook, error) {
+func (f *fakeSource) Users(context.Context) ([]source.User, error)         { return f.users, nil }
+func (f *fakeSource) Groups(context.Context) ([]source.Group, error)       { return f.groups, nil }
+func (f *fakeSource) Calendars(context.Context) ([]source.Calendar, error) { return f.cals, nil }
+func (f *fakeSource) AddressBooks(context.Context) ([]source.AddressBook, error) {
 	return f.books, nil
 }
-func (f *fakeSource) Subscriptions(context.Context) ([]classic.Subscription, error) {
+func (f *fakeSource) Subscriptions(context.Context) ([]source.Subscription, error) {
 	return f.subs, nil
 }
-func (f *fakeSource) Shares(context.Context) ([]classic.Share, error)       { return f.shares, nil }
-func (f *fakeSource) AppTokens(context.Context) ([]classic.AppToken, error) { return f.tokens, nil }
-func (f *fakeSource) CalendarObjects(_ context.Context, id int64, fn func(classic.Object) error) error {
+func (f *fakeSource) Shares(context.Context) ([]source.Share, error)       { return f.shares, nil }
+func (f *fakeSource) AppTokens(context.Context) ([]source.AppToken, error) { return f.tokens, nil }
+func (f *fakeSource) CalendarObjects(_ context.Context, id string, fn func(source.Object) error) error {
 	for _, o := range f.objects[id] {
 		if err := fn(o); err != nil {
 			return err
@@ -131,7 +131,7 @@ func (f *fakeSource) CalendarObjects(_ context.Context, id int64, fn func(classi
 	}
 	return nil
 }
-func (f *fakeSource) Cards(_ context.Context, id int64, fn func(classic.Card) error) error {
+func (f *fakeSource) Cards(_ context.Context, id string, fn func(source.Card) error) error {
 	for _, c := range f.cards[id] {
 		if err := fn(c); err != nil {
 			return err
@@ -149,12 +149,12 @@ func vcf(uid, name string) []byte {
 	return []byte("BEGIN:VCARD\r\nVERSION:3.0\r\nUID:" + uid + "\r\nFN:" + name + "\r\nN:" + name + ";;;;\r\nEND:VCARD\r\n")
 }
 
-func user(id string) classic.User {
-	return classic.User{ID: id, DisplayName: strings.ToUpper(id[:1]) + id[1:], Enabled: true}
+func user(id string) source.User {
+	return source.User{ID: id, DisplayName: strings.ToUpper(id[:1]) + id[1:], Enabled: true}
 }
 
-func userP(name string) classic.Principal {
-	return classic.Principal{Kind: classic.PrincipalUser, Name: name}
+func userP(name string) source.Principal {
+	return source.Principal{Kind: source.PrincipalUser, Name: name}
 }
 
 var errNotFound = principals.ErrNotFound
@@ -186,3 +186,6 @@ func snapshot(t *testing.T, dir string) string {
 	sort.Strings(lines)
 	return strings.Join(lines, "\n")
 }
+
+func (f *fakeSource) Name() string                                      { return "classic" }
+func (f *fakeSource) Skipped(context.Context) ([]source.Skipped, error) { return nil, nil }

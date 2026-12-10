@@ -35,8 +35,8 @@ const (
 	// lastUsedInterval is the least time between two writes of an app
 	// password's last use.
 	lastUsedInterval = 10 * time.Minute
-	// maxAppPasswordName is the longest name of an app password, in bytes.
-	maxAppPasswordName = 100
+	// MaxAppPasswordName is the longest name of an app password, in bytes.
+	MaxAppPasswordName = 100
 	// secretBytes is the number of random bytes in an app password.
 	secretBytes = 20
 	// maxPasswordLen is the longest password VerifyBasic looks at. bcrypt
@@ -601,8 +601,8 @@ func validateAppPasswordName(name string) error {
 	switch {
 	case strings.TrimSpace(name) == "":
 		return fmt.Errorf("%w: it is empty", ErrInvalidAppPasswordName)
-	case len(name) > maxAppPasswordName:
-		return fmt.Errorf("%w: it is longer than %d bytes", ErrInvalidAppPasswordName, maxAppPasswordName)
+	case len(name) > MaxAppPasswordName:
+		return fmt.Errorf("%w: it is longer than %d bytes", ErrInvalidAppPasswordName, MaxAppPasswordName)
 	case !utf8.ValidString(name):
 		return fmt.Errorf("%w: it is not valid UTF-8", ErrInvalidAppPasswordName)
 	case strings.ContainsFunc(name, func(c rune) bool { return unicode.IsControl(c) || unicode.Is(unicode.Cf, c) }):

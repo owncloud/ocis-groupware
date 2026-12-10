@@ -19,8 +19,20 @@ type userList struct {
 // must belong to someone who may list users, such as an administrator. A
 // well-formed answer without a match is an empty list.
 func (c *Client) UsersByLogin(ctx context.Context, token, login string) ([]User, error) {
+	return c.searchUsers(ctx, token, login, func(u meResponse) bool { return u.Username == login })
+}
+
+// UsersByMail returns the users whose e-mail address is mail, compared
+// without regard to case, the same way UsersByLogin searches.
+func (c *Client) UsersByMail(ctx context.Context, token, mail string) ([]User, error) {
+	return c.searchUsers(ctx, token, mail, func(u meResponse) bool { return strings.EqualFold(u.Mail, mail) })
+}
+
+// searchUsers searches the users for term and keeps those with an id that
+// match.
+func (c *Client) searchUsers(ctx context.Context, token, term string, match func(meResponse) bool) ([]User, error) {
 	u := c.base.JoinPath("/graph/v1.0/users")
-	u.RawQuery = query("$search", `"`+strings.ReplaceAll(login, `"`, `\"`)+`"`)
+	u.RawQuery = query("$search", `"`+strings.ReplaceAll(term, `"`, `\"`)+`"`)
 	var out []User
 	for next, pages := u.String(), 0; next != ""; pages++ {
 		if pages >= maxPages {
@@ -31,7 +43,7 @@ func (c *Client) UsersByLogin(ctx context.Context, token, login string) ([]User,
 			return nil, err
 		}
 		for _, v := range page.Value {
-			if v.ID != "" && v.Username == login {
+			if v.ID != "" && match(v) {
 				out = append(out, User{ID: v.ID, Username: v.Username, DisplayName: v.DisplayName, Mail: v.Mail})
 			}
 		}

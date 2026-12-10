@@ -18,6 +18,7 @@ import (
 	"github.com/owncloud/ocis-groupware/internal/migrate"
 	"github.com/owncloud/ocis-groupware/internal/migrate/classic"
 	"github.com/owncloud/ocis-groupware/internal/migrate/idmap"
+	"github.com/owncloud/ocis-groupware/internal/migrate/nextcloud"
 	"github.com/owncloud/ocis-groupware/internal/ocisgraph"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 )
@@ -49,8 +50,43 @@ GROUPWARE_MIGRATE_OCIS_TOKEN (the address is ocis_url). Running it again
 copies only what is new.
 `
 
-// migrateOptions is a parsed "migrate classic" command line.
+const nextcloudUsage = `       ocis-groupware admin [--config <file>] migrate nextcloud --db-type <mysql|postgres|sqlite>
+                    [--db-dsn <dsn>] [--table-prefix <prefix>] [--user <login>]...
+                    [--users <file>] [--groups <file>] [--dry-run] [--report-json <file>]
+
+migrate nextcloud copies the calendars, address books, shares and app
+passwords of a Nextcloud installation into the data directory. Like migrate
+classic, it needs the service stopped.
+
+  --db-type         mysql (also MariaDB), postgres or sqlite
+  --db-dsn          mysql and postgres: as for migrate classic
+                    sqlite: the path of the .db file, which is opened
+                    read-only
+                    Defaults to GROUPWARE_MIGRATE_DB_DSN.
+  --table-prefix    the Nextcloud dbtableprefix, default oc_
+  --user            migrate only this Nextcloud user id; repeat for several
+  --users, --groups CSV files with two columns, Nextcloud id and oCIS id
+  --dry-run, --report-json
+                    as for migrate classic
+
+Nextcloud ids are mapped to oCIS ids like classic ids, with one addition: a
+user whose id is no oCIS username is looked up by e-mail address. Users
+found that way get no app passwords. Two Nextcloud users are never put on
+one oCIS user. App passwords keep working when GROUPWARE_LEGACY_TOKEN_SECRET
+is the secret from the Nextcloud config.php.
+`
+
+// The sources "migrate" reads.
+const (
+	sourceClassic   = "classic"
+	sourceNextcloud = "nextcloud"
+)
+
+// migrateOptions is a parsed "migrate classic" or "migrate nextcloud"
+// command line.
 type migrateOptions struct {
+	// source is sourceClassic or sourceNextcloud.
+	source      string
 	dbType      string
 	dsn         string
 	tablePrefix string
@@ -69,16 +105,20 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 // parseMigrate parses what follows "migrate".
 func parseMigrate(args []string) (*migrateOptions, error) {
-	if len(args) == 0 || args[0] != "classic" {
-		return nil, errors.New(`expected "migrate classic"`)
+	if len(args) == 0 || args[0] != sourceClassic && args[0] != sourceNextcloud {
+		return nil, errors.New(`expected "migrate classic" or "migrate nextcloud"`)
 	}
-	var o migrateOptions
+	o := migrateOptions{source: args[0]}
+	prefix := classic.DefaultTablePrefix
+	if o.source == sourceNextcloud {
+		prefix = nextcloud.DefaultTablePrefix
+	}
 	var users stringList
-	fs := flag.NewFlagSet("migrate classic", flag.ContinueOnError)
+	fs := flag.NewFlagSet("migrate "+o.source, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.dbType, "db-type", "", "")
 	fs.StringVar(&o.dsn, "db-dsn", "", "")
-	fs.StringVar(&o.tablePrefix, "table-prefix", classic.DefaultTablePrefix, "")
+	fs.StringVar(&o.tablePrefix, "table-prefix", prefix, "")
 	fs.Var(&users, "user", "")
 	fs.StringVar(&o.usersCSV, "users", "", "")
 	fs.StringVar(&o.groupsCSV, "groups", "", "")
@@ -94,7 +134,7 @@ func parseMigrate(args []string) (*migrateOptions, error) {
 	if o.dbType == "" {
 		return nil, errors.New("--db-type is required")
 	}
-	if _, err := classic.ParseDriver(o.dbType); err != nil {
+	if err := o.checkDriver(); err != nil {
 		return nil, err
 	}
 	if o.dsn == "" {
@@ -109,6 +149,46 @@ func parseMigrate(args []string) (*migrateOptions, error) {
 		}
 	}
 	return &o, nil
+}
+
+// mapsByEmail says whether a user whose id is no oCIS login is looked up by
+// e-mail address. Nextcloud ids are often not the login (LDAP, e-mail
+// logins); classic keeps its id-only mapping.
+func (o *migrateOptions) mapsByEmail() bool { return o.source == sourceNextcloud }
+
+// checkDriver checks that the source supports the database type.
+func (o *migrateOptions) checkDriver() error {
+	var err error
+	if o.source == sourceNextcloud {
+		_, err = nextcloud.ParseDriver(o.dbType)
+	} else {
+		_, err = classic.ParseDriver(o.dbType)
+	}
+	return err
+}
+
+// openSource opens the database of the source.
+func (o *migrateOptions) openSource(ctx context.Context) (migrate.Source, io.Closer, error) {
+	if o.source == sourceNextcloud {
+		driver, err := nextcloud.ParseDriver(o.dbType)
+		if err != nil {
+			return nil, nil, err
+		}
+		src, err := nextcloud.Open(ctx, driver, o.dsn, nextcloud.WithTablePrefix(o.tablePrefix))
+		if err != nil {
+			return nil, nil, err
+		}
+		return src, src, nil
+	}
+	driver, err := classic.ParseDriver(o.dbType)
+	if err != nil {
+		return nil, nil, err
+	}
+	src, err := classic.Open(ctx, driver, o.dsn, classic.WithTablePrefix(o.tablePrefix))
+	if err != nil {
+		return nil, nil, err
+	}
+	return src, src, nil
 }
 
 // errMigrateProblems is a run that finished with problems in the report. The
@@ -142,15 +222,22 @@ func (o *migrateOptions) run(ctx context.Context, cfg config.Config, stdout, std
 		}
 	}()
 
-	driver, err := classic.ParseDriver(o.dbType)
+	src, closer, err := o.openSource(ctx)
 	if err != nil {
 		return err
 	}
-	src, err := classic.Open(ctx, driver, o.dsn, classic.WithTablePrefix(o.tablePrefix))
-	if err != nil {
-		return err
+	defer func() { _ = closer.Close() }()
+	if o.mapsByEmail() {
+		users, err := src.Users(ctx)
+		if err != nil {
+			return err
+		}
+		emails := make(map[string]string, len(users))
+		for _, u := range users {
+			emails[u.ID] = u.Email
+		}
+		mapper.SetEmails(emails)
 	}
-	defer func() { _ = src.Close() }()
 
 	reg, err := principals.NewRegistry(cfg.DataDir, st, st.OwnerDir, logger,
 		principals.WithLegacyTokens(cfg.LegacyTokenSecret, cfg.LegacyTokenTTL))
@@ -227,7 +314,11 @@ func (o *migrateOptions) mapper(cfg config.Config) (*idmap.Mapper, error) {
 		}
 	}
 	if token == "" && o.usersCSV == "" {
-		return nil, errors.New("classic users cannot be mapped to oCIS: set GROUPWARE_MIGRATE_OCIS_TOKEN to an administrator access token, or give --users with a CSV file")
+		name := "classic"
+		if o.source == sourceNextcloud {
+			name = "Nextcloud"
+		}
+		return nil, errors.New(name + " users cannot be mapped to oCIS: set GROUPWARE_MIGRATE_OCIS_TOKEN to an administrator access token, or give --users with a CSV file")
 	}
 	return m, nil
 }

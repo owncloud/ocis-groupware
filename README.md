@@ -899,6 +899,18 @@ runs, and prints a report that lists public links and subscriptions as not migra
 come along, what devices need, how to roll back and the ingress routes for the classic
 addresses.
 
+### Migrating from Nextcloud
+
+`admin migrate nextcloud` does the same for a Nextcloud database (MySQL, MariaDB,
+PostgreSQL or SQLite): calendars, address books, shares and permanent app passwords.
+It takes the same flags and also needs the service stopped. A Nextcloud user id is
+mapped to oCIS by the `--users` file, then as the username, then by e-mail address.
+The report lists what is not copied, such as the trash bin, public links and
+calendars that hold only tasks. See
+[docs/nextcloud-migrate.md](docs/nextcloud-migrate.md) for the command,
+[docs/nextcloud-database.md](docs/nextcloud-database.md) for the schema it reads and
+[docs/migration.md](docs/migration.md#moving-from-nextcloud) for the move.
+
 ## Docker
 
 Released images are published to Docker Hub as
@@ -965,6 +977,14 @@ tests load the dumps into real databases. The schema it assumes is in
 `internal/migrate/idmap` maps the classic user and group ids it finds to oCIS ids, from CSV
 files or the Graph API; see [docs/classic-user-mapping.md](docs/classic-user-mapping.md).
 `internal/migrate` runs the migration; see [docs/classic-migrate.md](docs/classic-migrate.md).
+
+### Nextcloud test instance
+
+`test/nextcloud` holds Nextcloud servers (35 on MariaDB, PostgreSQL and SQLite, 34 on
+MariaDB) with seeded calendars, contacts, shares, a trash bin and app passwords, and
+the committed dumps of them. `internal/migrate/nextcloud` reads such a database; see
+[docs/nextcloud-database.md](docs/nextcloud-database.md) and
+[test/nextcloud/README.md](test/nextcloud/README.md).
 
 ### Stack tests
 
