@@ -56,9 +56,35 @@ notes.
 | `GROUPWARE_AUTH_MAX_FAILURES` | `auth_max_failures` | `10` | Failed app password sign-ins of one user from one address within the window before the service answers `429`. At least 1. See "Rate limiting" |
 | `GROUPWARE_AUTH_FAILURE_WINDOW` | `auth_failure_window` | `15m` | How long a failed sign-in counts, and so how long a block lasts. Must be positive |
 | `GROUPWARE_TRUSTED_PROXIES` | `trusted_proxies` | none | Addresses and networks of the reverse proxies in front of the service, comma separated (a list in YAML). Only they are believed when they send `X-Forwarded-For` |
+| `GROUPWARE_COLLEAGUES_ENABLED` | `colleagues_enabled` | `true` | Serve the read-only Colleagues address book, filled from the oCIS user directory. `false` turns it off |
+| `GROUPWARE_COLLEAGUES_EMAIL` | `colleagues_email` | `true` | Put each user's e-mail address on their card. This shows every user's address to every user, regardless of the oCIS setting `GRAPH_SHOW_USER_EMAIL_IN_RESULTS` |
+| `GROUPWARE_COLLEAGUES_SYNC_INTERVAL` | `colleagues_sync_interval` | `15m` | Go duration between directory reads. At least `1m` |
+| `GROUPWARE_LDAP_URI` | `ldap.uri` | empty | The LDAP server of the oCIS user directory. Falls back to `OCIS_LDAP_URI`. Without a URI the book is off and the service logs why once at start |
+| `GROUPWARE_LDAP_CACERT` | `ldap.cacert` | none | PEM file with the CA that signed the server certificate. Falls back to `OCIS_LDAP_CACERT` |
+| `GROUPWARE_LDAP_INSECURE` | `ldap.insecure` | `false` | Skip TLS certificate verification. Falls back to `OCIS_LDAP_INSECURE` |
+| `GROUPWARE_LDAP_BIND_DN` | `ldap.bind_dn` | `uid=reva,ou=sysusers,o=libregraph-idm` | The account the sync binds as. Never read from `OCIS_LDAP_BIND_DN`. The sync refuses to run as `uid=libregraph,ou=sysusers,o=libregraph-idm` |
+| `GROUPWARE_LDAP_BIND_PASSWORD` | `ldap.bind_password` | none | The password of that account. Never read from `OCIS_LDAP_BIND_PASSWORD`. Without it the book is off |
+| `GROUPWARE_LDAP_USER_BASE_DN` | `ldap.user_base_dn` | `ou=users,o=libregraph-idm` | Where the search for users starts. Falls back to `OCIS_LDAP_USER_BASE_DN` |
+| `GROUPWARE_LDAP_USER_SCOPE` | `ldap.user_scope` | `sub` | Search scope, `sub`, `one` or `base`. Falls back to `OCIS_LDAP_USER_SCOPE` |
+| `GROUPWARE_LDAP_USER_FILTER` | `ldap.user_filter` | empty | Extra LDAP filter that users must match. Falls back to `OCIS_LDAP_USER_FILTER` |
+| `GROUPWARE_LDAP_USER_OBJECTCLASS` | `ldap.user_object_class` | `inetOrgPerson` | Object class of user entries. Falls back to `OCIS_LDAP_USER_OBJECTCLASS` |
+| `GROUPWARE_LDAP_USER_SCHEMA_ID` | `ldap.user_id_attribute` | `owncloudUUID` | Attribute with the oCIS user id. Falls back to `OCIS_LDAP_USER_SCHEMA_ID` |
+| `GROUPWARE_LDAP_USER_SCHEMA_ID_IS_OCTETSTRING` | `ldap.user_id_is_octet_string` | `false` | The id attribute holds a binary UUID, as in Active Directory. Falls back to `OCIS_LDAP_USER_SCHEMA_ID_IS_OCTETSTRING` |
+| `GROUPWARE_LDAP_USER_SCHEMA_USERNAME` | `ldap.username_attribute` | `uid` | Attribute with the user name. Falls back to `OCIS_LDAP_USER_SCHEMA_USERNAME` |
+| `GROUPWARE_LDAP_USER_SCHEMA_DISPLAYNAME` | `ldap.display_name_attribute` | `displayName` | Attribute with the display name. Falls back to `OCIS_LDAP_USER_SCHEMA_DISPLAYNAME` |
+| `GROUPWARE_LDAP_USER_SCHEMA_MAIL` | `ldap.mail_attribute` | `mail` | Attribute with the e-mail address. Falls back to `OCIS_LDAP_USER_SCHEMA_MAIL` |
+| `GROUPWARE_LDAP_USER_SCHEMA_USER_TYPE` | `ldap.user_type_attribute` | `ownCloudUserType` | Attribute with the user type. Only `Member` is listed; an entry without it counts as `Member`. Falls back to `OCIS_LDAP_USER_SCHEMA_USER_TYPE` |
+| `GROUPWARE_LDAP_DISABLE_USER_MECHANISM` | `ldap.disable_user_mechanism` | `attribute` | How the directory marks disabled users: `none`, `attribute` or `group`. Other values are refused. Falls back to `OCIS_LDAP_DISABLE_USER_MECHANISM` |
+| `GROUPWARE_LDAP_USER_ENABLED_ATTRIBUTE` | `ldap.user_enabled_attribute` | `ownCloudUserEnabled` | Attribute that says whether a user is enabled, for the `attribute` mechanism. Falls back to `OCIS_LDAP_USER_ENABLED_ATTRIBUTE` |
+| `GROUPWARE_LDAP_DISABLED_USERS_GROUP_DN` | `ldap.disabled_users_group_dn` | `cn=DisabledUsersGroup,ou=groups,o=libregraph-idm` | Group whose members are disabled, for the `group` mechanism. Falls back to `OCIS_LDAP_DISABLED_USERS_GROUP_DN` |
+| `GROUPWARE_LDAP_USER_MEMBER_ATTRIBUTE` | `ldap.user_member_attribute` | empty | Attribute that signals a user is a member of an instance, for a multi-instance directory. Falls back to `OCIS_LDAP_USER_MEMBER_ATTRIBUTE` |
+| `GROUPWARE_MULTI_INSTANCE_ENABLED` | `ldap.multi_instance` | `false` | The directory serves several oCIS instances. Falls back to `OCIS_MULTI_INSTANCE_ENABLED` |
+| `GROUPWARE_MULTI_INSTANCE_INSTANCEID` | `ldap.instance_id` | empty | Id of this instance in a multi-instance directory. Falls back to `OCIS_MULTI_INSTANCE_INSTANCEID` |
 | `GROUPWARE_COMPAT_PATHS` | `compat_paths` | `false` | Also serve the classic DAV layout below `/remote.php/dav`. The ingress has to route those paths. See [routing.md](routing.md) |
 | `GROUPWARE_LEGACY_TOKEN_SECRET` | `legacy_token_secret` | none | The instance secret of a classic installation, needed to verify app tokens imported from it. See [migration.md](migration.md) |
 | `GROUPWARE_LEGACY_TOKEN_TTL` | `legacy_token_ttl` | `4320h` | How long an imported token stays valid without being used |
+
+In a YAML file the `GROUPWARE_LDAP_*` and `GROUPWARE_MULTI_INSTANCE_*` settings go under one `ldap` key, named as in the YAML column (`ldap.uri` is `uri` below `ldap:`). Each of them, except the bind DN and password, falls back to the oCIS variable of the same name with an `OCIS_` prefix when the `GROUPWARE_` one is not set.
 
 Durations are Go durations such as `30m` or `720h`; there is no unit for days. A value that
 does not parse stops the service at start with an error that names the variable.
@@ -69,6 +95,22 @@ the process list) and `GROUPWARE_MIGRATE_OCIS_TOKEN` (an oCIS administrator toke
 classic users to oCIS users). See [classic-migrate.md](classic-migrate.md).
 
 The Helm chart has a value for each setting; its README maps them.
+
+## The colleague address book
+
+The service serves one read-only address book, `Colleagues`, to every signed-in user. It lists the users of the oCIS directory with their display name and, unless you turn that off, their e-mail address. CardDAV clients see it next to their own address books, the web application and the Graph contact folder `Colleagues` (its DAV path is `shared-colleagues`) use it for completion, and nobody can change a card in it. Only users of type `Member` are listed. Disabled users, guests and federated users are left out.
+
+A loop in the service reads the directory over LDAP every `GROUPWARE_COLLEAGUES_SYNC_INTERVAL` (15 minutes by default, at least 1 minute) and makes the stored book match. A new, renamed or disabled user shows up in clients within one interval plus the time a client needs to sync. A failed read, for example a down directory or a bad certificate, leaves the book as it was and is logged. The service retries after 10 seconds, then 30 seconds, 1 minute, 2 minutes and so on, never waiting longer than the interval, and starts over after a read that works.
+
+The settings are in the table above. The sync binds as the `reva` service account of the oCIS IDM, `uid=reva,ou=sysusers,o=libregraph-idm`. Set `GROUPWARE_LDAP_BIND_PASSWORD` to its password, which is `IDM_REVASVC_PASSWORD` in oCIS or `reva_password` in `ocis.yaml`. The bind DN and password are never taken from `OCIS_LDAP_BIND_DN` and `OCIS_LDAP_BIND_PASSWORD`, because those name the account that can write to the directory, and the sync refuses to run as `uid=libregraph,ou=sysusers,o=libregraph-idm`. The other directory settings fall back to the `OCIS_LDAP_*` variables, and an empty `GROUPWARE_` value counts as unset. The book has no default LDAP address: without `GROUPWARE_LDAP_URI` or `OCIS_LDAP_URI`, or without the bind password, it stays off. Operators of a single-binary oCIS must set `GROUPWARE_LDAP_URI` (or `OCIS_LDAP_URI`) explicitly. An external LDAP server also needs `GROUPWARE_LDAP_BIND_DN`, because the default `reva` DN exists only in the oCIS IDM. The IDM listens on `127.0.0.1:9235` unless you set `IDM_LDAPS_ADDR`, and its generated certificate names only `localhost` and `127.0.0.1`, so a service on another host needs an LDAPS address it can reach and a certificate for that name. `docker-compose.yml` shows one way.
+
+With `GROUPWARE_COLLEAGUES_EMAIL=true` every user can read the e-mail address of every other user through this book. oCIS decides that for its own search with `GRAPH_SHOW_USER_EMAIL_IN_RESULTS`, and this setting does not follow it. Set it to `false` where the addresses are not meant to be public inside the organization. Changing it rewrites every card at the next sync.
+
+This needs a directory in LDAP, which is the built-in IDM or an external LDAP server. oCIS installations that read users through `GRAPH_IDENTITY_BACKEND=cs3`, as with the `owncloudsql` users driver, get no colleague book, because there is no LDAP directory for the service to read.
+
+When several oCIS instances share one directory (`OCIS_MULTI_INSTANCE_ENABLED`), set both `GROUPWARE_MULTI_INSTANCE_ENABLED` and `GROUPWARE_MULTI_INSTANCE_INSTANCEID`, and `GROUPWARE_LDAP_USER_MEMBER_ATTRIBUTE`. The book then lists only users whose member attribute contains the instance id, and the sync refuses to run when one of the three is missing. Without that rule the book would show the users of every instance.
+
+Switching the book off with `GROUPWARE_COLLEAGUES_ENABLED=false` removes it from every client at once. The stored cards stay, so switching it on again does not make every client download the book anew. `admin colleagues purge` deletes them.
 
 ## Routing
 
@@ -125,6 +167,7 @@ ocis-groupware admin principals list [--json]
 ocis-groupware admin principals disable <user>
 ocis-groupware admin principals enable <user>
 ocis-groupware admin principals purge <user> [--yes]
+ocis-groupware admin colleagues purge [--yes]
 ```
 
 `<user>` is a username, `--sub <sub>` or `--owner <owner>`. `disable` refuses every sign-in
@@ -135,6 +178,12 @@ shows what it would delete unless you give `--yes`. In a container the command i
 Outside a container, pass `--config` or set `GROUPWARE_DATA_DIR` so the command finds the
 socket. The [README](../README.md#administration) has the details of each command and its
 output.
+
+`admin colleagues purge` deletes the stored colleague address book and counts its cards first
+unless you give `--yes`. The service refuses it while the book is on, so set
+`GROUPWARE_COLLEAGUES_ENABLED=false` and restart the service before you run it. It is refused
+while the setting is true even when the book is not running, for example because the LDAP
+settings are wrong or no URI is set, so the administrator disables it and restarts first.
 
 `admin migrate classic` is different. It opens the data directory itself, so the service has
 to be stopped. See [migration.md](migration.md).
@@ -202,7 +251,12 @@ The [Helm chart](../deploy/helm/ocis-groupware/README.md) runs one replica on a
 PersistentVolumeClaim with the `Recreate` strategy. A second pod on the same volume cannot
 start, so there is no replica count. Its README has every value, the probe, the Ingress and
 the admin socket path limit. `docker-compose.yml` is a development stack, not a production
-setup.
+setup. The Helm chart sets the LDAP address, bind DN, a bind password from an existing
+Secret and a CA from an existing ConfigMap under `colleagues.ldap`. The compose file gives
+oCIS an LDAPS listener and a certificate for the name `ocis`, and sets `IDM_REVASVC_PASSWORD`
+for the IDM and for the oCIS services that bind as `reva`. IDM applies that password only when it
+creates its database, so a stack that already has an `ocis-data` volume needs `docker compose down -v`
+once before the book can sync.
 
 ## Upgrading
 

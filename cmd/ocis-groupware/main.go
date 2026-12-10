@@ -19,6 +19,7 @@ import (
 	"github.com/owncloud/ocis-groupware/internal/admin"
 	"github.com/owncloud/ocis-groupware/internal/api"
 	"github.com/owncloud/ocis-groupware/internal/auth"
+	"github.com/owncloud/ocis-groupware/internal/colleagues"
 	"github.com/owncloud/ocis-groupware/internal/config"
 	"github.com/owncloud/ocis-groupware/internal/davmount"
 	"github.com/owncloud/ocis-groupware/internal/graphapi"
@@ -130,7 +131,8 @@ func run(args []string, stderr io.Writer) error {
 		principals.WithLegacyTokens(cfg.LegacyTokenSecret, cfg.LegacyTokenTTL),
 		principals.WithLegacyGate(limiter.Gate),
 		principals.WithIdentityMaxAge(cfg.IdentityMaxAge),
-		principals.WithAppPasswordLifetime(cfg.AppPasswordMaxLifetime))
+		principals.WithAppPasswordLifetime(cfg.AppPasswordMaxLifetime),
+		principals.WithReservedOwners(colleagues.Owner))
 	if err != nil {
 		return err
 	}
@@ -152,8 +154,13 @@ func run(args []string, stderr io.Writer) error {
 		return err
 	}
 
+	// book is what a follow-up hands to the Graph facade.
+	book, stopColleagues := startColleagues(ctx, cfg, store, prometheus.DefaultRegisterer, logger)
+	defer stopColleagues()
+	davStore := colleagues.Wrap(view, book)
+
 	dav, wellKnown, err := davmount.New(davmount.Config{
-		Store:      view,
+		Store:      davStore,
 		Registry:   registry,
 		Verifier:   verifier,
 		Identities: identities,
@@ -166,9 +173,9 @@ func run(args []string, stderr io.Writer) error {
 		return err
 	}
 
-	facade, err := graphapi.New(graphapi.Config{
+	facade, err := newFacade(graphapi.Config{
 		Store: store, Registry: registry, Identities: identities, Shares: shares, Directory: graph, Logger: logger,
-	})
+	}, book)
 	if err != nil {
 		return err
 	}
@@ -187,7 +194,7 @@ func run(args []string, stderr io.Writer) error {
 	}
 	if cfg.CompatPaths {
 		compat, err := davmount.NewCompat(davmount.Config{
-			Store:      view,
+			Store:      davStore,
 			Registry:   registry,
 			Verifier:   verifier,
 			Identities: identities,
@@ -213,7 +220,8 @@ func run(args []string, stderr io.Writer) error {
 	adminErr := make(chan error, 1)
 	go func() {
 		logger.Info("admin socket listening", "path", cfg.AdminSocket)
-		adminErr <- serveAdmin(adminCtx, adminSocket, cfg.AdminSocket, registry, logger)
+		adminErr <- serveAdmin(adminCtx, adminSocket, cfg.AdminSocket, registry, logger,
+			admin.WithColleagues(colleaguePurger(cfg, store)))
 	}()
 	err = srv.Run(ctx)
 	stopAdmin()
@@ -233,8 +241,8 @@ func openAdminSocket(path string) (*net.UnixListener, error) {
 
 // serveAdmin serves the admin API on l until ctx is cancelled, then removes
 // the socket file at path.
-func serveAdmin(ctx context.Context, l *net.UnixListener, path string, reg *principals.Registry, logger *slog.Logger) error {
-	err := admin.Serve(ctx, l, reg, logger)
+func serveAdmin(ctx context.Context, l *net.UnixListener, path string, reg *principals.Registry, logger *slog.Logger, opts ...admin.Option) error {
+	err := admin.Serve(ctx, l, reg, logger, opts...)
 	if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 		logger.Error("removing the admin socket", "path", path, "error", rmErr)
 	}
@@ -244,7 +252,7 @@ func serveAdmin(ctx context.Context, l *net.UnixListener, path string, reg *prin
 // openStore opens the file store in dir. The error from a directory held by
 // another process already names the lock file, so the path is not repeated.
 func openStore(dir string, logger *slog.Logger) (*filestore.Store, error) {
-	store, err := filestore.Open(dir, filestore.WithLogger(logger))
+	store, err := filestore.Open(dir, filestore.WithLogger(logger), filestore.WithMaxJournal(20000))
 	if err != nil {
 		if errors.Is(err, filestore.ErrLocked) {
 			return nil, fmt.Errorf("data directory in use by another process: %w", err)
@@ -272,4 +280,11 @@ func dataDirWritable(dir string) func(context.Context) error {
 		}
 		return nil
 	}
+}
+
+// newFacade builds the Graph facade that run serves, with the colleague book
+// behind its address books.
+func newFacade(cfg graphapi.Config, book *colleagues.Book) (*graphapi.Handler, error) {
+	cfg.Colleagues = book
+	return graphapi.New(cfg)
 }

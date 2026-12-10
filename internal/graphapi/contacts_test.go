@@ -19,12 +19,13 @@ import (
 )
 
 type contactFolderBody struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"displayName"`
-	IsDefault   bool   `json:"groupware.isDefault"`
-	CanEdit     bool   `json:"groupware.canEdit"`
-	CanShare    bool   `json:"groupware.canShare"`
-	Owner       struct {
+	ID           string `json:"id"`
+	DisplayName  string `json:"displayName"`
+	IsDefault    bool   `json:"groupware.isDefault"`
+	CanEdit      bool   `json:"groupware.canEdit"`
+	CanShare     bool   `json:"groupware.canShare"`
+	IsColleagues bool   `json:"groupware.isColleagues"`
+	Owner        struct {
 		Name string `json:"name"`
 	} `json:"groupware.owner"`
 }
@@ -372,7 +373,7 @@ func TestContactRequestErrors(t *testing.T) {
 	}{
 		{http.MethodGet, "/graph/v1.0/me/contacts?$filter=displayName%20eq%20'x'", "", 501},
 		{http.MethodGet, "/graph/v1.0/me/contacts?$expand=extensions", "", 501},
-		{http.MethodGet, "/graph/v1.0/me/contacts?$search=ada", "", 501},
+		{http.MethodGet, "/graph/v1.0/me/contactFolders/" + CalendarID(collID) + "/contacts?$search=ada", "", 501},
 		{http.MethodGet, "/graph/v1.0/me/contacts/delta", "", 501},
 		{http.MethodGet, "/graph/v1.0/me/contacts/" + id + "?$expand=extensions", "", 501},
 		{http.MethodGet, "/graph/v1.0/me/contactFolders/" + CalendarID(collID) + "/childFolders", "", 501},

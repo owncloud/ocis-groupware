@@ -146,6 +146,14 @@ service has not been tried.
 Every figure is for one process on one data directory, which is how the service runs
 (the directory is locked, and the Helm chart installs one replica).
 
+## The colleague address book
+
+The colleague book was measured with a fake directory of 10,000 people and a real file store opened with a journal of 20,000, on the machine above (APFS, which makes every flushed write slow). The first sync into an empty book wrote 10,000 cards and took 2 minutes 50 seconds, about 17 ms a card. The book fills progressively during that first sync, so clients see part of it until the run ends. A sync that found nothing changed took 0.4 seconds and wrote nothing: the test checks that the store's revision did not move. A sync in which every person had a new display name rewrote all 10,000 cards in 2 minutes 41 seconds.
+
+The store keeps a change log of 20,000 entries for the book. That is twice its size, because switching `GROUPWARE_COLLEAGUES_EMAIL` rewrites every card at once, and a log that held less would send every client to a full resync. Directories larger than 10,000 users were not tried. Each sync reads the whole directory, so the time of a run and the memory it needs grow with its size. The LDAP read, the Graph `$search` and the DAV requests on the book were not measured, and neither was a completion query.
+
+Repeat the sync measurement with `LOAD_COLLEAGUES=1 go test ./test/load -run TestColleagueSyncAtTarget -v -timeout 60m`; the load workflow runs it too.
+
 ## Repeating the measurement
 
 The load generator lives in `test/load` and needs only a Go toolchain. It builds the

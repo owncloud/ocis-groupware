@@ -197,6 +197,9 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
+msgid "Colleagues"
+msgstr ""
+
 msgid "Colour"
 msgstr ""
 
@@ -978,6 +981,9 @@ msgid "Street"
 msgstr ""
 
 msgid "Suffix"
+msgstr ""
+
+msgid "Suggestions"
 msgstr ""
 
 msgid "Sunday"

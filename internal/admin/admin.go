@@ -24,6 +24,21 @@ type Registry interface {
 	Purge(ctx context.Context, owner string, dryRun bool) (principals.PurgeReport, error)
 }
 
+// ColleaguePurger is what the admin API needs from the colleague book.
+type ColleaguePurger interface {
+	// Enabled reports whether the service runs the book.
+	Enabled() bool
+	// Purge deletes the stored book, or with dryRun only counts its cards.
+	Purge(ctx context.Context, dryRun bool) (cards int, err error)
+}
+
+// Option configures Handler.
+type Option func(*handler)
+
+// WithColleagues adds POST /v1/colleagues/purge. Without it the endpoint
+// answers 404.
+func WithColleagues(c ColleaguePurger) Option { return func(h *handler) { h.colleagues = c } }
+
 // principalJSON is a principal as the API shows it.
 type principalJSON struct {
 	Owner       string    `json:"owner"`
@@ -50,21 +65,26 @@ func toJSON(p principals.Principal) principalJSON {
 //	POST /v1/principals/disable  {"owner": "..."}
 //	POST /v1/principals/enable   {"owner": "..."}
 //	POST /v1/principals/purge    {"owner": "...", "dry_run": false}
+//	POST /v1/colleagues/purge    {"dry_run": false}
 //
 // Answers and errors are JSON. Mutations run one at a time, and each is
 // logged at Info with the owner and username, which is the audit trail.
 // The handler must only be served on the admin socket: it authenticates
 // nobody.
-func Handler(reg Registry, logger *slog.Logger) http.Handler {
+func Handler(reg Registry, logger *slog.Logger, opts ...Option) http.Handler {
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	h := &handler{reg: reg, logger: logger}
+	for _, o := range opts {
+		o(h)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/v1/principals", allow(http.MethodGet, h.list))
 	mux.Handle("/v1/principals/disable", allow(http.MethodPost, h.setDisabled(true)))
 	mux.Handle("/v1/principals/enable", allow(http.MethodPost, h.setDisabled(false)))
 	mux.Handle("/v1/principals/purge", allow(http.MethodPost, h.purge))
+	mux.Handle("/v1/colleagues/purge", allow(http.MethodPost, h.purgeColleagues))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -74,6 +94,8 @@ func Handler(reg Registry, logger *slog.Logger) http.Handler {
 type handler struct {
 	reg    Registry
 	logger *slog.Logger
+	// colleagues is nil unless WithColleagues was given.
+	colleagues ColleaguePurger
 	// mu serializes mutations, so that two admin calls cannot interleave,
 	// say, a purge with an enable.
 	mu sync.Mutex
@@ -175,6 +197,41 @@ func (h *handler) purge(w http.ResponseWriter, r *http.Request) {
 		"app_passwords": report.AppPasswords,
 		"shares":        report.Shares,
 	})
+}
+
+// purgeColleagues deletes the stored colleague book, or counts its cards. It
+// refuses while the book is on: the next sync would only fill it again.
+func (h *handler) purgeColleagues(w http.ResponseWriter, r *http.Request) {
+	if h.colleagues == nil {
+		writeError(w, http.StatusNotFound, "not found")
+		return
+	}
+	var req struct {
+		DryRun bool `json:"dry_run"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		status, _ := bodyError(err)
+		writeError(w, status, `request body must be a JSON object like {"dry_run": true}`)
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.colleagues.Enabled() {
+		writeError(w, http.StatusConflict, "the colleague book is on; set GROUPWARE_COLLEAGUES_ENABLED=false and restart the service first")
+		return
+	}
+	cards, err := h.colleagues.Purge(r.Context(), req.DryRun)
+	if err != nil {
+		h.logger.Error("could not purge the colleague book", "error", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	if !req.DryRun {
+		h.logger.Info("colleague book purged by admin", "cards", cards)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"cards": cards})
 }
 
 // decodeBody reads one JSON object of at most maxBody bytes into req,

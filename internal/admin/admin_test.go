@@ -404,3 +404,60 @@ func TestPrincipalWithOwnerApartFromSub(t *testing.T) {
 		t.Fatalf("owner directory remains: %v", err)
 	}
 }
+
+// fakePurger is the colleague book as the admin API sees it.
+type fakePurger struct {
+	enabled bool
+	cards   int
+	purged  bool
+}
+
+func (p *fakePurger) Enabled() bool { return p.enabled }
+
+func (p *fakePurger) Purge(_ context.Context, dryRun bool) (int, error) {
+	if !dryRun {
+		p.purged = true
+	}
+	return p.cards, nil
+}
+
+func (f *fixture) withColleagues(p *fakePurger) {
+	f.handler = Handler(f.reg, slog.New(slog.NewTextHandler(f.logs, nil)), WithColleagues(p))
+}
+
+func TestColleaguesPurge(t *testing.T) {
+	f := newFixture(t)
+	p := &fakePurger{cards: 7}
+	f.withColleagues(p)
+
+	rec := f.do(http.MethodPost, "/v1/colleagues/purge", `{"dry_run":true}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"cards":7`) || p.purged {
+		t.Fatalf("dry run = %d %s purged=%v", rec.Code, rec.Body, p.purged)
+	}
+	rec = f.do(http.MethodPost, "/v1/colleagues/purge", `{}`)
+	if rec.Code != http.StatusOK || !p.purged {
+		t.Fatalf("purge = %d %s purged=%v", rec.Code, rec.Body, p.purged)
+	}
+	if !strings.Contains(f.logs.String(), "colleague book purged by admin") {
+		t.Fatalf("no audit line in logs:\n%s", f.logs)
+	}
+}
+
+func TestColleaguesPurgeRefusedWhileEnabled(t *testing.T) {
+	f := newFixture(t)
+	p := &fakePurger{enabled: true, cards: 7}
+	f.withColleagues(p)
+	for _, body := range []string{`{"dry_run":true}`, `{}`} {
+		rec := f.do(http.MethodPost, "/v1/colleagues/purge", body)
+		if rec.Code != http.StatusConflict || p.purged {
+			t.Fatalf("purge %s = %d, purged=%v, want 409", body, rec.Code, p.purged)
+		}
+	}
+}
+
+func TestColleaguesPurgeNotConfigured(t *testing.T) {
+	f := newFixture(t)
+	if rec := f.do(http.MethodPost, "/v1/colleagues/purge", `{}`); rec.Code != http.StatusNotFound {
+		t.Fatalf("purge = %d, want 404", rec.Code)
+	}
+}

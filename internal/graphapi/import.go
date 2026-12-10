@@ -79,23 +79,25 @@ func (a *Handler) importExportRoutes() []route {
 }
 
 // collectionOf resolves the id of a calendar or an address book the user sees.
-func (a *Handler) collectionOf(ctx context.Context, c *call, kind store.Kind) (store.Collection, *apiError) {
+// A calendar comes back as an entry with the Collection set only.
+func (a *Handler) collectionOf(ctx context.Context, c *call, kind store.Kind) (ContactFolderEntry, *apiError) {
 	if kind == store.KindCalendar {
 		e, _, aerr := a.findCalendar(ctx, c.caller, c.params["id"])
-		return e.Collection, aerr
+		return ContactFolderEntry{Collection: e.Collection, OwnerName: e.OwnerName}, aerr
 	}
 	e, _, aerr := a.findContactFolder(ctx, c.caller, c.params["id"])
-	return e.Collection, aerr
+	return e, aerr
 }
 
 func (a *Handler) importFile(kind store.Kind) func(http.ResponseWriter, *http.Request, *call) {
 	return func(w http.ResponseWriter, r *http.Request, c *call) {
-		col, aerr := a.collectionOf(r.Context(), c, kind)
+		entry, aerr := a.collectionOf(r.Context(), c, kind)
 		if aerr != nil {
 			writeError(w, aerr)
 			return
 		}
-		if !col.Access.AllowsObjectWrites() {
+		col := entry.Collection
+		if entry.colleague || !col.Access.AllowsObjectWrites() {
 			writeError(w, forbidden("the collection is read-only for the user"))
 			return
 		}
@@ -128,7 +130,7 @@ func (a *Handler) importFile(kind store.Kind) func(http.ResponseWriter, *http.Re
 			writeError(w, badRequest("the file is not valid: "+err.Error()))
 			return
 		}
-		rep, err := a.storeItems(r.Context(), col, kind, items)
+		rep, err := a.storeItems(r.Context(), entry, kind, items)
 		if err != nil {
 			a.logger.Error("could not import a file", "owner", c.caller.Owner, "error", err)
 			writeError(w, internalError())
@@ -226,7 +228,12 @@ func objectName(uid, ext string) string {
 // UID the collection already holds replaces that object under its own name; the
 // others are created. A failed object never stops the ones after it. The error
 // is for faults of the request as a whole.
-func (a *Handler) storeItems(ctx context.Context, col store.Collection, kind store.Kind, items []importItem) (importReport, error) {
+func (a *Handler) storeItems(ctx context.Context, entry ContactFolderEntry, kind store.Kind, items []importItem) (importReport, error) {
+	if entry.colleague {
+		// The colleague book is never written through the facade.
+		return importReport{}, store.ErrPermission
+	}
+	col := entry.Collection
 	existing := map[string]string{}
 	objs, err := a.cfg.Store.ListObjects(ctx, col.Ref, store.ListOptions{})
 	if err != nil {
@@ -296,12 +303,14 @@ func (a *Handler) importStoreError(err error) string {
 
 func (a *Handler) exportFile(kind store.Kind) func(http.ResponseWriter, *http.Request, *call) {
 	return func(w http.ResponseWriter, r *http.Request, c *call) {
-		col, aerr := a.collectionOf(r.Context(), c, kind)
+		entry, aerr := a.collectionOf(r.Context(), c, kind)
 		if aerr != nil {
 			writeError(w, aerr)
 			return
 		}
-		objs, err := a.cfg.Store.ListObjects(r.Context(), col.Ref, store.ListOptions{IncludeData: true})
+		col := entry.Collection
+		// readObjects sends the colleague book through Config.Colleagues.
+		objs, err := a.readObjects(r.Context(), c.caller, entry)
 		if err != nil {
 			writeError(w, a.storeError("export a collection", c.caller, err))
 			return

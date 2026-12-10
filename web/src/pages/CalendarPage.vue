@@ -191,6 +191,7 @@
       :title="$gettext('New event')"
       :form="dialog.form"
       :calendars="writable"
+      :search-contacts="searchContacts"
       @close="dialog = undefined"
       @save="createEvent"
     />
@@ -212,6 +213,7 @@
       :hide-recurrence="dialog.scope === 'this'"
       :form="dialog.form"
       :calendars="writable"
+      :search-contacts="searchContacts"
       existing
       @close="dialog = undefined"
       @save="changeEvent"
@@ -269,7 +271,11 @@ import type { EventForm } from '../calendar/eventForm'
 defineOptions({ name: 'CalendarPage' })
 
 const { $gettext } = useGettext()
-const { run } = useApi()
+const { run, client } = useApi()
+
+// A failed search throws; the dialog treats that as no suggestions, so the
+// caller shows no error.
+const searchContacts = (term: string) => client.searchContacts(term)
 const { hidden, isHidden, toggle } = useHiddenCalendars()
 const { settings, update: updateSettings, zone } = useCalendarSettings()
 

@@ -21,7 +21,7 @@ import (
 	"github.com/owncloud/ocis-groupware/internal/termsafe"
 )
 
-const adminUsage = `usage: ocis-groupware admin [--config <file>] [--socket <path>] principals <command>
+const adminUsage = `usage: ocis-groupware admin [--config <file>] [--socket <path>] principals|colleagues <command>
 
 commands:
   list [--json]                        every user, one per line
@@ -29,6 +29,10 @@ commands:
   enable  <user>                       let the user sign in again
   purge   <user> [--yes]               delete a disabled user's data; without
                                        --yes it only shows what would go
+
+  colleagues purge [--yes]             delete the stored colleague book, once
+                                       GROUPWARE_COLLEAGUES_ENABLED is false;
+                                       without --yes it only counts the cards
 
 <user> is a username, "--sub <sub>" or "--owner <owner>". The owner is the
 name the user's data is kept under; for a user who signed in on their own it
@@ -96,8 +100,22 @@ func parseAdmin(args []string) (adminCommand, error) {
 		cmd.migrate, err = parseMigrate(rest[1:])
 		return cmd, err
 	}
+	if len(rest) >= 2 && rest[0] == "colleagues" {
+		if rest[1] != "purge" {
+			return cmd, fmt.Errorf("unknown command %q", rest[1])
+		}
+		cmd.verb = "colleagues purge"
+		verb := flag.NewFlagSet(cmd.verb, flag.ContinueOnError)
+		verb.SetOutput(io.Discard)
+		verb.BoolVar(&cmd.yes, "yes", false, "")
+		positional, err := parseInterleaved(verb, rest[2:])
+		if err == nil && len(positional) > 0 {
+			err = errors.New("colleagues purge takes no arguments")
+		}
+		return cmd, err
+	}
 	if len(rest) < 2 || rest[0] != "principals" {
-		return cmd, errors.New(`expected "principals <command>"`)
+		return cmd, errors.New(`expected "principals <command>" or "colleagues purge"`)
 	}
 	cmd.verb = rest[1]
 
@@ -200,6 +218,8 @@ func (cmd adminCommand) run(stdout io.Writer) error {
 		return cmd.setDisabled(c, stdout, false)
 	case "purge":
 		return cmd.purge(c, stdout)
+	case "colleagues purge":
+		return cmd.purgeColleagues(c, stdout)
 	default:
 		return fmt.Errorf("unknown command %q", cmd.verb)
 	}
@@ -256,6 +276,31 @@ func (cmd adminCommand) purge(c *adminClient, stdout io.Writer) error {
 		plural(report.AddressBooks, "address book", "address books"),
 		plural(report.AppPasswords, "app password", "app passwords"),
 		plural(report.Shares, "share", "shares"))
+	if err != nil {
+		return err
+	}
+	return errDryRun
+}
+
+// purgeColleagues deletes the stored colleague book. The service refuses
+// while the book is on.
+func (cmd adminCommand) purgeColleagues(c *adminClient, stdout io.Writer) error {
+	raw, err := c.do(http.MethodPost, "/v1/colleagues/purge", map[string]any{"dry_run": !cmd.yes})
+	if err != nil {
+		return err
+	}
+	var report struct {
+		Cards int `json:"cards"`
+	}
+	if err := json.Unmarshal(raw, &report); err != nil {
+		return fmt.Errorf("reading the service's answer: %w", err)
+	}
+	if cmd.yes {
+		_, err := fmt.Fprintf(stdout, "purged the colleague book (%s)\n", plural(report.Cards, "card", "cards"))
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "would purge the colleague book: %s\nadd --yes to delete this data; it cannot be undone\n",
+		plural(report.Cards, "card", "cards"))
 	if err != nil {
 		return err
 	}

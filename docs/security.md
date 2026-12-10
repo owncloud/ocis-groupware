@@ -61,6 +61,21 @@ What limits the damage:
 Asking for a recent sign-in before an app password is created needs the web application to
 run a second authorization request, and is not part of this release.
 
+## The LDAP bind password
+
+The colleague address book makes the service hold a credential for the oCIS user directory.
+The default account, `uid=reva,ou=sysusers,o=libregraph-idm`, can only read, but reading is
+enough to list every user with their e-mail address and group memberships. Treat
+`GROUPWARE_LDAP_BIND_PASSWORD` like any other secret: keep it in a Secret or the
+environment of the process, not in a file under version control, and do not log it.
+
+Never point the service at the `libregraph` account. It can write to the directory, and the
+sync refuses to run with it. For that reason the bind DN and password are not read from
+`OCIS_LDAP_BIND_DN` and `OCIS_LDAP_BIND_PASSWORD`, which name that account. Use `ldaps://`
+or StartTLS with a CA the service trusts, and avoid `GROUPWARE_LDAP_INSECURE`, which skips
+the certificate check and so lets anyone on the path read the password. If you do not want
+the service to hold this credential, set `GROUPWARE_COLLEAGUES_ENABLED=false`.
+
 ## Storage
 
 The service does not limit how much a user can store, in bytes or in objects. Every writer

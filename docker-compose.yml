@@ -5,6 +5,13 @@
 #
 # Override OCIS_DOMAIN, OCIS_VERSION and IDM_ADMIN_PASSWORD via the environment
 # or a .env file. Not for production.
+#
+# The colleague address book reads the oCIS user directory over LDAPS as the
+# reva service account. oCIS's own LDAP certificate only names localhost, so
+# the certs service writes one for "ocis" (and localhost) and every side uses it.
+# Port 9235 stays inside the compose network. IDM applies IDM_REVASVC_PASSWORD
+# only when it creates its database, so an existing ocis-data volume keeps the
+# old password: run "docker compose down -v" once to start from a fresh one.
 
 name: ocis-groupware
 
@@ -27,6 +34,12 @@ services:
         printf '%s\n' 'tls:' '  stores:' '    default:' '      defaultCertificate:' \
           '        certFile: /certs/cert.pem' '        keyFile: /certs/key.pem' \
           > /certs/traefik.yml
+        openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
+          -keyout /certs/ldap.key -out /certs/ldap.crt \
+          -subj "/CN=ocis" -addext "subjectAltName=DNS:ocis,DNS:localhost,IP:127.0.0.1" \
+          -addext "keyUsage=critical,digitalSignature,keyEncipherment" \
+          -addext "extendedKeyUsage=serverAuth"
+        chmod 644 /certs/ldap.crt /certs/ldap.key
     volumes:
       - certs:/certs
 
@@ -53,8 +66,13 @@ services:
           - ${OCIS_DOMAIN:-ocis.localhost}
 
   ocis:
+    depends_on:
+      certs:
+        condition: service_completed_successfully
     image: owncloud/ocis:${OCIS_VERSION:-8}
-    entrypoint: ["/bin/sh", "-c", "ocis init || true; ocis server"]
+    # IDM creates its data directory only when it writes its own certificate,
+    # which it does not here, so create it first.
+    entrypoint: ["/bin/sh", "-c", "mkdir -p /var/lib/ocis/idm; ocis init || true; ocis server"]
     environment:
       OCIS_URL: https://${OCIS_DOMAIN:-ocis.localhost}
       OCIS_INSECURE: "true"
@@ -64,9 +82,26 @@ services:
       IDM_ADMIN_PASSWORD: ${IDM_ADMIN_PASSWORD:-admin}
       # Demo users (einstein, marie, katherine, ...) for interop testing.
       IDM_CREATE_DEMO_USERS: "true"
+      # LDAPS for the colleague address book, with the certificate from the
+      # certs service. The reva password is the one ocis-groupware binds with.
+      IDM_LDAPS_ADDR: 0.0.0.0:9235
+      IDM_LDAPS_CERT: /certs/ldap.crt
+      IDM_LDAPS_KEY: /certs/ldap.key
+      # The oCIS services that talk to IDM trust its certificate by file, and
+      # by default look for the generated one, so point them at this one.
+      OCIS_LDAP_CACERT: /certs/ldap.crt
+      IDM_REVASVC_PASSWORD: ${IDM_REVASVC_PASSWORD:-change-me-reva}
+      # ocis init writes a generated reva password into ocis.yaml for these
+      # services, and they would keep binding with it, so give them this one.
+      # Do not set OCIS_LDAP_BIND_PASSWORD: the graph service reads it for
+      # the libregraph account.
+      AUTH_BASIC_LDAP_BIND_PASSWORD: ${IDM_REVASVC_PASSWORD:-change-me-reva}
+      USERS_LDAP_BIND_PASSWORD: ${IDM_REVASVC_PASSWORD:-change-me-reva}
+      GROUPS_LDAP_BIND_PASSWORD: ${IDM_REVASVC_PASSWORD:-change-me-reva}
     volumes:
       - ocis-config:/etc/ocis
       - ocis-data:/var/lib/ocis
+      - certs:/certs:ro
       # Makes oCIS Web load the groupware application from /web/.
       - ./deploy/ocis/web.yaml:/etc/ocis/web.yaml:ro
     labels:
@@ -82,6 +117,10 @@ services:
       GROUPWARE_LOG_LEVEL: debug
       GROUPWARE_OIDC_ISSUER: https://${OCIS_DOMAIN:-ocis.localhost}
       GROUPWARE_OIDC_CA_FILE: /certs/cert.pem
+      GROUPWARE_LDAP_URI: ldaps://ocis:9235
+      GROUPWARE_LDAP_BIND_PASSWORD: ${IDM_REVASVC_PASSWORD:-change-me-reva}
+      GROUPWARE_LDAP_CACERT: /certs/ldap.crt
+      GROUPWARE_COLLEAGUES_SYNC_INTERVAL: 1m
     volumes:
       - certs:/certs:ro
       - groupware-data:/data

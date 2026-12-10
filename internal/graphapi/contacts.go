@@ -12,6 +12,7 @@ import (
 	"github.com/LukasHirt/groupkit/store"
 	"github.com/LukasHirt/groupkit/vcard"
 
+	"github.com/owncloud/ocis-groupware/internal/colleagues"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 )
 
@@ -23,6 +24,9 @@ type ContactFolderEntry struct {
 	Collection store.Collection
 	// OwnerName is the display name of the address book's owner.
 	OwnerName string
+	// colleague marks the colleague book. Its objects are read through
+	// Config.Colleagues, never from the store.
+	colleague bool
 }
 
 // ContactFolderSource decides which address books a user sees. The default
@@ -82,6 +86,9 @@ type contactFolderJSON struct {
 	CanEdit     bool         `json:"groupware.canEdit"`
 	CanShare    bool         `json:"groupware.canShare"`
 	Owner       emailAddress `json:"groupware.owner"`
+	// IsColleagues is set on the colleague book only, so a client can tell it
+	// from the user's own folders whatever its name.
+	IsColleagues bool `json:"groupware.isColleagues,omitempty"`
 }
 
 func toContactFolder(e ContactFolderEntry, isDefault bool) contactFolderJSON {
@@ -91,12 +98,13 @@ func toContactFolder(e ContactFolderEntry, isDefault bool) contactFolderJSON {
 		name = c.Ref.Name
 	}
 	return contactFolderJSON{
-		ID:          CalendarID(c.ID),
-		DisplayName: name,
-		IsDefault:   isDefault,
-		CanEdit:     c.Access.AllowsObjectWrites(),
-		CanShare:    c.Access.AllowsPropertyWrites(),
-		Owner:       emailAddress{Name: e.OwnerName},
+		ID:           CalendarID(c.ID),
+		DisplayName:  name,
+		IsDefault:    isDefault,
+		CanEdit:      c.Access.AllowsObjectWrites(),
+		CanShare:     c.Access.AllowsPropertyWrites(),
+		Owner:        emailAddress{Name: e.OwnerName},
+		IsColleagues: e.colleague,
 	}
 }
 
@@ -107,7 +115,8 @@ func (a *Handler) myContactFolders(ctx context.Context, user principals.Principa
 	if err != nil {
 		return nil, nil, -1, err
 	}
-	owned := func(e ContactFolderEntry) bool { return e.Collection.Ref.Owner == user.Owner }
+	entries = a.withColleagues(ctx, user, entries)
+	owned := func(e ContactFolderEntry) bool { return !e.colleague && e.Collection.Ref.Owner == user.Owner }
 	slices.SortFunc(entries, func(x, y ContactFolderEntry) int {
 		switch {
 		case owned(x) != owned(y):
@@ -129,6 +138,44 @@ func (a *Handler) myContactFolders(ctx context.Context, user principals.Principa
 		out[i] = toContactFolder(e, i == def)
 	}
 	return out, entries, def, nil
+}
+
+// withColleagues adds the colleague book to the folders a source returned. A
+// book that cannot be read is left out, so the user keeps their own folders.
+func (a *Handler) withColleagues(ctx context.Context, user principals.Principal, entries []ContactFolderEntry) []ContactFolderEntry {
+	if a.cfg.Colleagues == nil {
+		return entries
+	}
+	col, ok, err := a.cfg.Colleagues.Collection(ctx, user.Owner)
+	if err != nil {
+		a.logger.Error("could not read the colleague book", "sub", user.Sub, "error", err)
+		return entries
+	}
+	if !ok {
+		return entries
+	}
+	// Whatever a source says about access, the book is read-only.
+	col.Access = store.AccessRead
+	col.Props.DisplayName = colleagues.DisplayName
+	return append(entries, ContactFolderEntry{Collection: col, colleague: true})
+}
+
+// readObjects lists the objects of an address book. The colleague book is
+// read through Config.Colleagues, which decides what the user sees.
+func (a *Handler) readObjects(ctx context.Context, user principals.Principal, e ContactFolderEntry) ([]store.Object, error) {
+	opts := store.ListOptions{IncludeData: true}
+	if e.colleague {
+		return a.cfg.Colleagues.ListObjects(ctx, user.Owner, opts)
+	}
+	return a.cfg.Store.ListObjects(ctx, e.Collection.Ref, opts)
+}
+
+// readObject returns one object of an address book, like readObjects.
+func (a *Handler) readObject(ctx context.Context, user principals.Principal, e ContactFolderEntry, name string) (store.Object, error) {
+	if e.colleague {
+		return a.cfg.Colleagues.GetObject(ctx, user.Owner, name)
+	}
+	return a.cfg.Store.GetObject(ctx, e.Collection.Ref, name)
 }
 
 // findContactFolder resolves a Graph contact folder id to one of the user's
@@ -313,7 +360,7 @@ func lastModified(c *vcard.Card, modTime time.Time) string {
 // loadContacts reads and parses the objects of an address book. A card that
 // does not parse is left out. Group cards come back apart from the contacts.
 func (a *Handler) loadContacts(ctx context.Context, user principals.Principal, e ContactFolderEntry) ([]storedContact, []groupCard, error) {
-	objs, err := a.cfg.Store.ListObjects(ctx, e.Collection.Ref, store.ListOptions{IncludeData: true})
+	objs, err := a.readObjects(ctx, user, e)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -362,6 +409,10 @@ var contactSpec = &listSpec[contactJSON]{
 
 func (a *Handler) listContacts(def bool) func(http.ResponseWriter, *http.Request, *call) {
 	return func(w http.ResponseWriter, r *http.Request, c *call) {
+		if def && r.URL.Query().Has("$search") {
+			a.searchContacts(w, allowSearch(r), c)
+			return
+		}
 		if aerr := checkOptions(r); aerr != nil {
 			writeError(w, aerr)
 			return
@@ -413,7 +464,7 @@ func (a *Handler) findContact(ctx context.Context, user principals.Principal, id
 		}
 		entry = entries[i]
 	}
-	obj, err := a.cfg.Store.GetObject(ctx, entry.Collection.Ref, name)
+	obj, err := a.readObject(ctx, user, entry, name)
 	if err != nil {
 		return storedContact{}, a.storeError("read a contact", user, err)
 	}
@@ -429,6 +480,10 @@ func (a *Handler) findContact(ctx context.Context, user principals.Principal, id
 
 // groupsOf returns the group cards of the contact's address book.
 func (a *Handler) groupsOf(ctx context.Context, user principals.Principal, e ContactFolderEntry) []groupCard {
+	if e.colleague {
+		// The book has no group cards, and loading it would read every card.
+		return nil
+	}
 	_, groups, err := a.loadContacts(ctx, user, e)
 	if err != nil {
 		a.logger.Warn("could not read the groups of a contact", "sub", user.Sub, "error", err)

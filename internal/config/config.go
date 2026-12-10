@@ -80,6 +80,75 @@ type Config struct {
 	AuthMaxFailures int `yaml:"auth_max_failures"`
 	// AuthFailureWindow is how long failed sign-ins count.
 	AuthFailureWindow time.Duration `yaml:"auth_failure_window"`
+
+	// Colleagues configures the colleague address book. Its keys sit at the
+	// top level of the YAML file.
+	Colleagues Colleagues `yaml:",inline"`
+	// LDAP is how the service reads the oCIS user directory for the
+	// colleague address book.
+	LDAP LDAP `yaml:"ldap"`
+}
+
+// Colleagues configures the shared colleague address book.
+type Colleagues struct {
+	// Enabled turns the book on (GROUPWARE_COLLEAGUES_ENABLED).
+	Enabled bool `yaml:"colleagues_enabled"`
+	// Email puts each user's address on their card (GROUPWARE_COLLEAGUES_EMAIL).
+	Email bool `yaml:"colleagues_email"`
+	// SyncInterval is the time between directory reads
+	// (GROUPWARE_COLLEAGUES_SYNC_INTERVAL), at least MinColleaguesSyncInterval.
+	SyncInterval time.Duration `yaml:"colleagues_sync_interval"`
+}
+
+// MinColleaguesSyncInterval is the least Colleagues.SyncInterval.
+const MinColleaguesSyncInterval = time.Minute
+
+// LDAP holds the directory settings. Every setting except the bind DN and
+// password is read from the GROUPWARE_ variable first and from the same
+// name with an OCIS_ prefix second (GROUPWARE_LDAP_URI, OCIS_LDAP_URI). The bind DN and password are read from GROUPWARE_LDAP_BIND_DN and
+// GROUPWARE_LDAP_BIND_PASSWORD only, so the service never picks up the
+// credentials of another oCIS service by accident.
+//
+// Environment variables, in field order: GROUPWARE_LDAP_URI,
+// GROUPWARE_LDAP_CACERT, GROUPWARE_LDAP_INSECURE, GROUPWARE_LDAP_BIND_DN,
+// GROUPWARE_LDAP_BIND_PASSWORD, GROUPWARE_LDAP_USER_BASE_DN,
+// GROUPWARE_LDAP_USER_SCOPE, GROUPWARE_LDAP_USER_FILTER,
+// GROUPWARE_LDAP_USER_OBJECTCLASS, GROUPWARE_LDAP_USER_SCHEMA_ID,
+// GROUPWARE_LDAP_USER_SCHEMA_ID_IS_OCTETSTRING,
+// GROUPWARE_LDAP_USER_SCHEMA_USERNAME, GROUPWARE_LDAP_USER_SCHEMA_DISPLAYNAME,
+// GROUPWARE_LDAP_USER_SCHEMA_MAIL, GROUPWARE_LDAP_USER_SCHEMA_USER_TYPE,
+// GROUPWARE_LDAP_DISABLE_USER_MECHANISM, GROUPWARE_LDAP_USER_ENABLED_ATTRIBUTE,
+// GROUPWARE_LDAP_DISABLED_USERS_GROUP_DN, GROUPWARE_LDAP_USER_MEMBER_ATTRIBUTE,
+// GROUPWARE_MULTI_INSTANCE_ENABLED, GROUPWARE_MULTI_INSTANCE_INSTANCEID.
+type LDAP struct {
+	URI      string `yaml:"uri"`
+	CACert   string `yaml:"cacert"`
+	Insecure bool   `yaml:"insecure"`
+
+	BindDN       string `yaml:"bind_dn"`
+	BindPassword string `yaml:"bind_password"`
+
+	UserBaseDN      string `yaml:"user_base_dn"`
+	UserScope       string `yaml:"user_scope"`
+	UserFilter      string `yaml:"user_filter"`
+	UserObjectClass string `yaml:"user_object_class"`
+
+	UserIDAttribute     string `yaml:"user_id_attribute"`
+	UserIDIsOctetString bool   `yaml:"user_id_is_octet_string"`
+
+	UsernameAttribute    string `yaml:"username_attribute"`
+	DisplayNameAttribute string `yaml:"display_name_attribute"`
+	MailAttribute        string `yaml:"mail_attribute"`
+	UserTypeAttribute    string `yaml:"user_type_attribute"`
+
+	// DisableUserMechanism is none, attribute or group.
+	DisableUserMechanism string `yaml:"disable_user_mechanism"`
+	UserEnabledAttribute string `yaml:"user_enabled_attribute"`
+	DisabledUsersGroupDN string `yaml:"disabled_users_group_dn"`
+
+	MultiInstance       bool   `yaml:"multi_instance"`
+	InstanceID          string `yaml:"instance_id"`
+	UserMemberAttribute string `yaml:"user_member_attribute"`
 }
 
 // MinAppPasswordMaxLifetime is the least AppPasswordMaxLifetime: the shortest
@@ -124,6 +193,9 @@ func splitList(v string) StringList {
 	return list
 }
 
+// DefaultLDAPBindDN is the account the sync binds as unless configured.
+const DefaultLDAPBindDN = "uid=reva,ou=sysusers,o=libregraph-idm"
+
 // Default returns the built-in configuration defaults.
 func Default() Config {
 	return Config{
@@ -140,6 +212,26 @@ func Default() Config {
 
 		AuthMaxFailures:   10,
 		AuthFailureWindow: 15 * time.Minute,
+
+		Colleagues: Colleagues{
+			Enabled:      true,
+			Email:        true,
+			SyncInterval: 15 * time.Minute,
+		},
+		LDAP: LDAP{
+			BindDN:               DefaultLDAPBindDN,
+			UserBaseDN:           "ou=users,o=libregraph-idm",
+			UserScope:            "sub",
+			UserObjectClass:      "inetOrgPerson",
+			UserIDAttribute:      "owncloudUUID",
+			UsernameAttribute:    "uid",
+			DisplayNameAttribute: "displayName",
+			MailAttribute:        "mail",
+			UserTypeAttribute:    "ownCloudUserType",
+			DisableUserMechanism: "attribute",
+			UserEnabledAttribute: "ownCloudUserEnabled",
+			DisabledUsersGroupDN: "cn=DisabledUsersGroup,ou=groups,o=libregraph-idm",
+		},
 	}
 }
 
@@ -241,8 +333,129 @@ func Load(path string) (Config, error) {
 	if cfg.AdminSocket == "" && cfg.DataDir != "" {
 		cfg.AdminSocket = filepath.Join(cfg.DataDir, "admin.sock")
 	}
+	if err := loadColleagues(&cfg); err != nil {
+		return Config{}, err
+	}
+	if err := cfg.validateColleagues(); err != nil {
+		return Config{}, err
+	}
 
 	return cfg, nil
+}
+
+// lookupLDAP returns the value of GROUPWARE_<name>, or else OCIS_<name>. An
+// empty value counts as unset.
+func lookupLDAP(name string) (string, bool) {
+	if v, ok := os.LookupEnv("GROUPWARE_" + name); ok && v != "" {
+		return v, true
+	}
+	if v, ok := os.LookupEnv("OCIS_" + name); ok && v != "" {
+		return v, true
+	}
+	return "", false
+}
+
+// loadColleagues overlays the colleague book and LDAP environment variables.
+func loadColleagues(cfg *Config) error {
+	boolEnv := func(key string, dst *bool, lookup func(string) (string, bool)) error {
+		if v, ok := lookup(key); ok {
+			on, err := strconv.ParseBool(v)
+			if err != nil {
+				return fmt.Errorf("config: %s: %w", key, err)
+			}
+			*dst = on
+		}
+		return nil
+	}
+	own := func(name string) (string, bool) { return os.LookupEnv("GROUPWARE_" + name) }
+	for _, b := range []struct {
+		name string
+		dst  *bool
+	}{
+		{"COLLEAGUES_ENABLED", &cfg.Colleagues.Enabled},
+		{"COLLEAGUES_EMAIL", &cfg.Colleagues.Email},
+	} {
+		if err := boolEnv(b.name, b.dst, own); err != nil {
+			return err
+		}
+	}
+	if v, ok := os.LookupEnv("GROUPWARE_COLLEAGUES_SYNC_INTERVAL"); ok {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return fmt.Errorf("config: GROUPWARE_COLLEAGUES_SYNC_INTERVAL: %w", err)
+		}
+		cfg.Colleagues.SyncInterval = d
+	}
+
+	l := &cfg.LDAP
+	// The bind account is never taken from OCIS_LDAP_BIND_*.
+	if v, ok := os.LookupEnv("GROUPWARE_LDAP_BIND_DN"); ok {
+		l.BindDN = v
+	}
+	if v, ok := os.LookupEnv("GROUPWARE_LDAP_BIND_PASSWORD"); ok {
+		l.BindPassword = v
+	}
+	for _, s := range []struct {
+		name string
+		dst  *string
+	}{
+		{"LDAP_URI", &l.URI},
+		{"LDAP_CACERT", &l.CACert},
+		{"LDAP_USER_BASE_DN", &l.UserBaseDN},
+		{"LDAP_USER_SCOPE", &l.UserScope},
+		{"LDAP_USER_FILTER", &l.UserFilter},
+		{"LDAP_USER_OBJECTCLASS", &l.UserObjectClass},
+		{"LDAP_USER_SCHEMA_ID", &l.UserIDAttribute},
+		{"LDAP_USER_SCHEMA_USERNAME", &l.UsernameAttribute},
+		{"LDAP_USER_SCHEMA_DISPLAYNAME", &l.DisplayNameAttribute},
+		{"LDAP_USER_SCHEMA_MAIL", &l.MailAttribute},
+		{"LDAP_USER_SCHEMA_USER_TYPE", &l.UserTypeAttribute},
+		{"LDAP_DISABLE_USER_MECHANISM", &l.DisableUserMechanism},
+		{"LDAP_USER_ENABLED_ATTRIBUTE", &l.UserEnabledAttribute},
+		{"LDAP_DISABLED_USERS_GROUP_DN", &l.DisabledUsersGroupDN},
+		{"LDAP_USER_MEMBER_ATTRIBUTE", &l.UserMemberAttribute},
+		{"MULTI_INSTANCE_INSTANCEID", &l.InstanceID},
+	} {
+		if v, ok := lookupLDAP(s.name); ok {
+			*s.dst = v
+		}
+	}
+	for _, b := range []struct {
+		name string
+		dst  *bool
+	}{
+		{"LDAP_INSECURE", &l.Insecure},
+		{"LDAP_USER_SCHEMA_ID_IS_OCTETSTRING", &l.UserIDIsOctetString},
+		{"MULTI_INSTANCE_ENABLED", &l.MultiInstance},
+	} {
+		if err := boolEnv(b.name, b.dst, lookupLDAP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ColleaguesActive says whether the colleague book will run: it is switched
+// on and the directory has a URI and a bind password. Otherwise it is off.
+func (cfg Config) ColleaguesActive() bool {
+	return cfg.Colleagues.Enabled && cfg.LDAP.URI != "" && cfg.LDAP.BindPassword != ""
+}
+
+// validateColleagues checks the colleague book and LDAP settings.
+func (cfg Config) validateColleagues() error {
+	if cfg.Colleagues.SyncInterval < MinColleaguesSyncInterval {
+		return fmt.Errorf("config: colleagues_sync_interval must be at least %v", MinColleaguesSyncInterval)
+	}
+	if !cfg.ColleaguesActive() {
+		// The book is off, so inherited LDAP settings are never used.
+		return nil
+	}
+	switch cfg.LDAP.DisableUserMechanism {
+	case "none", "attribute", "group":
+	default:
+		return fmt.Errorf("config: ldap.disable_user_mechanism must be none, attribute or group, not %q", cfg.LDAP.DisableUserMechanism)
+	}
+	return nil
 }
 
 // Validate checks that cfg is well-formed.

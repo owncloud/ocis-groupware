@@ -80,6 +80,27 @@ legacyTokenSecret:
   existingSecret: ""
   key: legacy-token-secret
 
+# The oCIS user directory that fills the colleague address book. An empty uri
+# sets nothing, and the service then reads OCIS_LDAP_URI if that is set. The
+# book is off when there is no URI or no bind password. The other colleague
+# settings (GROUPWARE_COLLEAGUES_*) go through extraEnv.
+colleagues:
+  ldap:
+    # GROUPWARE_LDAP_URI, for example ldaps://ocis.ocis.svc:9235. oCIS has to
+    # publish its LDAPS port (IDM_LDAPS_ADDR) inside the cluster.
+    uri: ""
+    # GROUPWARE_LDAP_BIND_DN. Empty keeps the service default,
+    # uid=reva,ou=sysusers,o=libregraph-idm. Never use the libregraph account.
+    bindDN: ""
+    # The name of an existing Secret that holds the bind password
+    # (GROUPWARE_LDAP_BIND_PASSWORD), the oCIS reva service password.
+    existingSecret: ""
+    passwordKey: bind-password
+    # The name of an existing ConfigMap with the CA that signed the LDAPS
+    # certificate. Sets GROUPWARE_LDAP_CACERT to the mounted file.
+    caConfigMap: ""
+    caKey: ca.crt
+
 # Further environment variables for the container.
 extraEnv: []
 extraEnvFrom: []

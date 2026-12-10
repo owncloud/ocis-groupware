@@ -52,6 +52,7 @@ ETag it read, so two writers cannot overwrite each other without notice.
 | `$select` | every list and every single item | top-level property names separated by commas. `id` and `@odata.etag` stay in the answer. An unknown name is `400`, and a nested name such as `start/dateTime` is `501` |
 | `$orderby` | event lists, `calendarView` and contact lists | one property and an optional `asc` or `desc` |
 | `$filter` | event lists and `calendarView` | the grammar below |
+| `$search` | `GET /me/contacts` only | text of at least 2 characters, quoted (`$search="ada"`) or bare. Shorter is `400` |
 
 The options apply in this order: `$filter`, `$orderby`, the page cut by `$skip` and `$top`,
 then `$select`. `@odata.nextLink` repeats the request with every option and a moved `$skip`.
@@ -89,9 +90,18 @@ An expression that is valid OData but outside the grammar answers `501`: `or`, `
 parentheses, `ne`, `eq` on a time, other properties and other functions. Text that is not valid
 answers `400`.
 
+### Contact search
+
+`GET /me/contacts?$search="term"` searches every contact folder the caller sees, the colleague
+folder included, instead of listing the default folder. A contact matches when its
+`displayName` or any of its e-mail addresses contains the term, ignoring case. A page holds 20
+contacts at most: without `$top` it is 20, and a larger `$top` is cut to 20. `$skip`, `$select`
+and `$orderby` apply as in a list, and `@odata.nextLink` leads to the next page. Contact groups
+are not searched.
+
 ### Everything else
 
-`$expand`, `$count`, `$search`, `$skiptoken`, `$batch`, `delta`, `/instances`, attachments,
+`$expand`, `$count`, `$search` anywhere but `GET /me/contacts`, `$skiptoken`, `$batch`, `delta`, `/instances`, attachments,
 child folders and `$filter` on anything but event lists answer `501` with the code
 `notImplemented`, so a client can tell an unsupported request from a missing item. So does any
 path the service does not route.
@@ -195,7 +205,14 @@ spans every calendar the user sees.
 
 A contact folder has `id` and `displayName` and, where Graph has no field, four extension
 fields: `groupware.isDefault`, `groupware.canEdit`, `groupware.canShare` and `groupware.owner`.
+The colleague folder below adds a fifth, `groupware.isColleagues`, which is `true` on it and left out of every other folder.
 Extension fields start with `groupware.` so a Graph client can ignore them.
+
+When the colleague address book is switched on and synced, `GET /me/contactFolders` also lists
+it, as a folder named `Colleagues` with an empty `groupware.owner.name`, `groupware.canEdit` and
+`groupware.canShare` false, `groupware.isColleagues` true, and never the default. Its contacts are the people of the user
+directory that the caller may see. Any write to the folder, its contacts or its permissions
+answers `403`.
 
 Permissions have Graph's `role` (`read` or `write`, the only two a share can give),
 `allowedRoles`, `isRemovable`, `isInsideOrganization` and `emailAddress.name`. Graph names the

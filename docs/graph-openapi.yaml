@@ -794,12 +794,14 @@ paths:
   "/graph/v1.0/me/contacts":
     get:
       summary: "List contacts"
+      description: "Lists the contacts of the default folder. With $search it searches every contact folder the caller sees, the colleague folder included."
       tags: [Contacts]
       parameters:
         - {$ref: "#/components/parameters/top"}
         - {$ref: "#/components/parameters/skip"}
         - {$ref: "#/components/parameters/select"}
         - {$ref: "#/components/parameters/orderby"}
+        - {$ref: "#/components/parameters/search"}
       responses:
         "200":
           description: OK
@@ -1326,6 +1328,12 @@ components:
       description: "One property from the list for this resource, with an optional asc or desc."
       schema:
         type: string
+    search:
+      name: "$search"
+      in: query
+      description: 'Text of at least 2 characters, quoted as in OData ($search="ada") or bare. Matches, without regard to case, a contact whose displayName or any e-mail address contains it, in every contact folder the caller sees. A page holds 20 contacts at most, and $top above 20 is 20.'
+      schema:
+        type: string
     filter:
       name: "$filter"
       in: query
@@ -1748,6 +1756,9 @@ components:
         groupware.canShare:
           type: boolean
         groupware.owner: {$ref: "#/components/schemas/EmailAddress"}
+        groupware.isColleagues:
+          type: boolean
+          description: True on the read-only colleague folder and absent on every other folder.
       required:
         - id
         - displayName

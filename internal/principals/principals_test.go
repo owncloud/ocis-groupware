@@ -1063,3 +1063,44 @@ func writeRecordFileAt(t *testing.T, dir string, rec record) {
 		t.Fatal(err)
 	}
 }
+
+func TestReservedOwnerCannotProvision(t *testing.T) {
+	f := newFixture(t)
+	r, err := NewRegistry(f.dataDir, f.st, testOwnerDir(f.dataDir), discardLogger(),
+		WithBcryptCost(bcrypt.MinCost), WithReservedOwners("groupware:colleagues"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = r.Provision(context.Background(), "groupware:colleagues", "x", "x")
+	if !errors.Is(err, store.ErrInvalidName) {
+		t.Fatalf("Provision = %v, want store.ErrInvalidName", err)
+	}
+	if list := r.ListPrincipals(context.Background()); len(list) != 0 {
+		t.Fatalf("list = %+v, want none", list)
+	}
+	if _, _, err := r.Provision(context.Background(), "sub-1", "alice", "Alice"); err != nil {
+		t.Fatalf("other sub: %v", err)
+	}
+}
+
+func TestRegistryLoadIgnoresReservedOwnerDir(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	ref := store.CollectionRef{Owner: "groupware:colleagues", Kind: store.KindAddressBook, Name: "colleagues"}
+	if _, err := f.st.CreateCollection(ctx, ref, store.Props{DisplayName: "Colleagues"}); err != nil {
+		t.Fatal(err)
+	}
+	// A file store keeps the book in a directory like this one.
+	dir := testOwnerDir(f.dataDir)("groupware:colleagues")
+	if err := os.MkdirAll(filepath.Join(dir, "addressbooks", "colleagues"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewRegistry(f.dataDir, f.st, testOwnerDir(f.dataDir), discardLogger(),
+		WithBcryptCost(bcrypt.MinCost), WithReservedOwners("groupware:colleagues"))
+	if err != nil {
+		t.Fatalf("NewRegistry: %v", err)
+	}
+	if list := r.ListPrincipals(ctx); len(list) != 0 {
+		t.Fatalf("list = %+v, want none", list)
+	}
+}

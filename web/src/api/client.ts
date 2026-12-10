@@ -6,6 +6,7 @@ import type {
   AppPasswordList,
   IssuedAppPassword,
   CalendarInput,
+  ContactSuggestion,
   ContactFolderInput,
   ContactInput,
   EventInput,
@@ -58,6 +59,8 @@ const permissionsOf = (kind: ShareKind, id: string) =>
 // may search. It answers only from three characters on.
 const directory = '/graph/v1.0'
 const searchLimit = '10'
+// Completing an attendee asks for at most as many contacts as the server gives.
+const contactSearchLimit = '20'
 
 // inZone asks the server to write times in a zone, the way Graph does. Without
 // it the times are in UTC.
@@ -110,6 +113,19 @@ export function createClient(transport: Transport) {
       params: { $search: term, $top: searchLimit }
     })
     return page.value.map((e) => ({ id: e.id, displayName: e.displayName }))
+  }
+
+  // searchContacts looks through every contact folder of the user, the
+  // colleagues book included, and gives one entry per e-mail address.
+  async function searchContacts(term: string): Promise<ContactSuggestion[]> {
+    const page = await send<Page<GraphContact>>({
+      method: 'GET',
+      url: `${graph}/contacts`,
+      params: { $search: `"${term.replaceAll('"', '')}"`, $top: contactSearchLimit }
+    })
+    return page.value.flatMap((c) =>
+      (c.emailAddresses ?? []).filter((e) => e.address).map((e) => ({ name: c.displayName ?? '', address: e.address }))
+    )
   }
 
   return {
@@ -179,10 +195,12 @@ export function createClient(transport: Transport) {
       send<void>({ method: 'DELETE', url: `${graph}/contactFolders/${enc(id)}` }),
 
     // listContacts reads one folder, or the default folder when no folder
-    // is given.
-    listContacts: (folderId?: string) =>
+    // is given. A top asks for pages of that size, which the server caps at
+    // 1000.
+    listContacts: (folderId?: string, top?: number) =>
       list<GraphContact>(
-        folderId ? `${graph}/contactFolders/${enc(folderId)}/contacts` : `${graph}/contacts`
+        folderId ? `${graph}/contactFolders/${enc(folderId)}/contacts` : `${graph}/contacts`,
+        top ? { $top: String(top) } : undefined
       ),
     getContact: (folderId: string, id: string) =>
       send<GraphContact>({
@@ -259,6 +277,7 @@ export function createClient(transport: Transport) {
     revokeAppPassword: (id: string) =>
       send<void>({ method: 'DELETE', url: `${appPasswords}/${enc(id)}` }),
 
+    searchContacts,
     searchUsers: (term: string) => search('users', term),
     searchGroups: (term: string) => search('groups', term),
 
