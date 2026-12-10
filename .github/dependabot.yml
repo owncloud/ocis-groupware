@@ -15,6 +15,12 @@ updates:
     commit-message:
       prefix: chore
       include: scope
+    ignore:
+      # v0.8.0's carddav client panics on a deleted card in a delta
+      # SyncCollection (type assertion on the now-wrapped 404 HTTPError);
+      # the stack tests catch it. Drop once upstream fixes it.
+      - dependency-name: github.com/emersion/go-webdav
+        versions: ["0.8.x"]
     groups:
       minor-and-patch:
         update-types:
