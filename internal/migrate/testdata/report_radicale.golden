@@ -1,0 +1,29 @@
+User alice (owner migrated-u-alice): created
+  calendar personal: created; 3 added, 0 unchanged
+  calendar work: created; 2 added, 0 unchanged, 1 skipped
+    report.ics: not an event
+  address book contacts: created; 2 added, 0 unchanged
+User bob (owner migrated-u-bob): created
+  calendar projects: created; 1 added, 0 unchanged
+  address book contacts: created; 1 added, 0 unchanged
+User carol: skipped, no oCIS user for this login, its data is not migrated
+
+Shares
+  calendar alice/work with group team (read-only): created
+  calendar alice/work with user bob (read-write): created
+  calendar bob/projects with user alice (read-write): created
+
+Not migrated
+  disabled share alice/contacts: the share to bob is disabled: the owner has not enabled it
+  group collection team/team-cal: collections owned by a group are not copied; share them with the group again in ocis-groupware
+  public link alice/personal: recreate it in the new service if it is still needed
+  rights rules: access that [rights] rules gave other users is not stored with the data and was not read; recreate those shares in ocis-groupware
+  task list alice/tasks: 2 tasks; the service does not support tasks yet
+
+Without an oCIS counterpart
+  user carol: not found
+
+Warnings
+  no app passwords in Radicale; devices need a new app password
+
+Summary: 3 users (1 skipped), 5 collections, 9 objects added, 0 app tokens imported, 3 shares written, 5 not migrated, 0 problems

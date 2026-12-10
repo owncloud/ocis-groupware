@@ -373,7 +373,7 @@ func golden(t *testing.T, path, got string) {
 }
 
 func TestOnlyNextcloudMapsByEmail(t *testing.T) {
-	for src, want := range map[string]bool{sourceClassic: false, sourceNextcloud: true} {
+	for src, want := range map[string]bool{sourceClassic: false, sourceNextcloud: true, sourceRadicale: false} {
 		if got := (&migrateOptions{source: src}).mapsByEmail(); got != want {
 			t.Errorf("%s maps by e-mail: %v, want %v", src, got, want)
 		}

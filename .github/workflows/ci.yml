@@ -162,7 +162,7 @@ jobs:
   stack:
     name: stack (${{ matrix.name }})
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -255,6 +255,15 @@ jobs:
           STACK_MIGRATE: "true"
           STACK_WAIT: 5m
         run: go test -tags stack -count=1 -v -timeout 30m -run TestMigrateNextcloud ./test/stack/
+      # Migrates each storage folder of test/radicale into a data volume of its
+      # own. The folders are mounted into the migration, so nothing else runs.
+      - name: Migrate the Radicale fixture into the stack
+        if: matrix.compat == 'true'
+        env:
+          STACK_CA_FILE: ${{ runner.temp }}/cert.pem
+          STACK_MIGRATE: "true"
+          STACK_WAIT: 5m
+        run: go test -tags stack -count=1 -v -timeout 20m -run TestMigrateRadicale ./test/stack/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

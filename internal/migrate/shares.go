@@ -71,7 +71,9 @@ func (r *runner) listNotMigrated(cals []source.Calendar, books []source.AddressB
 		add(NotMigrated{What: "public link", Owner: owner.Name, Name: name, Detail: "recreate it in the new service if it is still needed"})
 	}
 	for _, s := range skipped {
-		if filtered && !inScope[s.Owner] {
+		// An entry without an owner concerns the whole installation and
+		// so every selected user.
+		if filtered && s.Owner != "" && !inScope[s.Owner] {
 			continue
 		}
 		add(NotMigrated{What: s.What, Owner: s.Owner, Name: s.Name, Detail: s.Detail})

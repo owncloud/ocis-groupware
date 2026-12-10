@@ -134,3 +134,18 @@ tasks:
     desc: Remove the Nextcloud test instances and their volumes
     cmds:
       - docker compose -f test/nextcloud/compose.yml --profile mariadb --profile postgres --profile sqlite down -v
+
+  radicale:up:
+    desc: Start the Radicale test servers (with and without a sharing database) on ports 18100 and 18101
+    cmds:
+      - docker compose -f test/radicale/compose.yml up -d --wait --build
+
+  radicale:seed:
+    desc: Seed the running Radicale servers and write test/radicale/storage
+    cmds:
+      - test/radicale/seed.sh
+
+  radicale:down:
+    desc: Remove the Radicale test servers
+    cmds:
+      - docker compose -f test/radicale/compose.yml down -v

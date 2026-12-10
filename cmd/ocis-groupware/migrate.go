@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/owncloud/ocis-groupware/internal/migrate/classic"
 	"github.com/owncloud/ocis-groupware/internal/migrate/idmap"
 	"github.com/owncloud/ocis-groupware/internal/migrate/nextcloud"
+	"github.com/owncloud/ocis-groupware/internal/migrate/radicale"
 	"github.com/owncloud/ocis-groupware/internal/ocisgraph"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 )
@@ -76,16 +78,46 @@ one oCIS user. App passwords keep working when GROUPWARE_LEGACY_TOKEN_SECRET
 is the secret from the Nextcloud config.php.
 `
 
+const radicaleUsage = `       ocis-groupware admin [--config <file>] migrate radicale --storage <dir>
+                    [--sharing-type auto|csv|files|none] [--sharing-path <path>]
+                    [--groups-folder <name>] [--user <login>]... [--users <file>]
+                    [--groups <file>] [--dry-run] [--report-json <file>]
+
+migrate radicale copies the calendars, address books and shares of a Radicale
+installation into the data directory. It only reads the storage folder. Like
+migrate classic, it needs the service stopped; stop Radicale too, so that no
+item is half written while it is read.
+
+  --storage         the filesystem_folder of Radicale's [storage] section,
+                    the folder that holds collection-root
+  --sharing-type    the type of Radicale's [sharing] section. auto (the
+                    default) reads collection-db/sharing.csv or
+                    collection-db/files if one exists, and no shares if
+                    neither does
+  --sharing-path    the database_path of the [sharing] section, if it is not
+                    the default; needs --sharing-type csv or files
+  --groups-folder   the group_collections_folder of the [group] section,
+                    default GROUPS
+  --user            migrate only this Radicale user; repeat for several
+  --users, --groups CSV files with two columns, Radicale name and oCIS id
+  --dry-run, --report-json
+                    as for migrate classic
+
+Radicale users are mapped to oCIS ids like classic ids. Radicale has no app
+passwords, so devices need a new app password from ocis-groupware.
+`
+
 // The sources "migrate" reads.
 const (
 	sourceClassic   = "classic"
 	sourceNextcloud = "nextcloud"
+	sourceRadicale  = "radicale"
 )
 
-// migrateOptions is a parsed "migrate classic" or "migrate nextcloud"
-// command line.
+// migrateOptions is a parsed "migrate classic", "migrate nextcloud" or
+// "migrate radicale" command line.
 type migrateOptions struct {
-	// source is sourceClassic or sourceNextcloud.
+	// source is sourceClassic, sourceNextcloud or sourceRadicale.
 	source      string
 	dbType      string
 	dsn         string
@@ -95,6 +127,12 @@ type migrateOptions struct {
 	groupsCSV   string
 	dryRun      bool
 	reportJSON  string
+
+	// The Radicale storage folder and where its sharing database is.
+	storage      string
+	sharingType  radicale.SharingKind
+	sharingPath  string
+	groupsFolder string
 }
 
 // stringList is a flag that can be given more than once.
@@ -105,25 +143,34 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 // parseMigrate parses what follows "migrate".
 func parseMigrate(args []string) (*migrateOptions, error) {
-	if len(args) == 0 || args[0] != sourceClassic && args[0] != sourceNextcloud {
-		return nil, errors.New(`expected "migrate classic" or "migrate nextcloud"`)
+	if len(args) == 0 || !slices.Contains([]string{sourceClassic, sourceNextcloud, sourceRadicale}, args[0]) {
+		return nil, errors.New(`expected "migrate classic", "migrate nextcloud" or "migrate radicale"`)
 	}
 	o := migrateOptions{source: args[0]}
-	prefix := classic.DefaultTablePrefix
-	if o.source == sourceNextcloud {
-		prefix = nextcloud.DefaultTablePrefix
-	}
 	var users stringList
+	var sharingType string
 	fs := flag.NewFlagSet("migrate "+o.source, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	fs.StringVar(&o.dbType, "db-type", "", "")
-	fs.StringVar(&o.dsn, "db-dsn", "", "")
-	fs.StringVar(&o.tablePrefix, "table-prefix", prefix, "")
 	fs.Var(&users, "user", "")
 	fs.StringVar(&o.usersCSV, "users", "", "")
 	fs.StringVar(&o.groupsCSV, "groups", "", "")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "")
 	fs.StringVar(&o.reportJSON, "report-json", "", "")
+	switch o.source {
+	case sourceRadicale:
+		fs.StringVar(&o.storage, "storage", "", "")
+		fs.StringVar(&sharingType, "sharing-type", string(radicale.SharingAuto), "")
+		fs.StringVar(&o.sharingPath, "sharing-path", "", "")
+		fs.StringVar(&o.groupsFolder, "groups-folder", "GROUPS", "")
+	default:
+		prefix := classic.DefaultTablePrefix
+		if o.source == sourceNextcloud {
+			prefix = nextcloud.DefaultTablePrefix
+		}
+		fs.StringVar(&o.dbType, "db-type", "", "")
+		fs.StringVar(&o.dsn, "db-dsn", "", "")
+		fs.StringVar(&o.tablePrefix, "table-prefix", prefix, "")
+	}
 	if err := fs.Parse(args[1:]); err != nil {
 		return nil, err
 	}
@@ -131,17 +178,12 @@ func parseMigrate(args []string) (*migrateOptions, error) {
 		return nil, fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	o.users = users
-	if o.dbType == "" {
-		return nil, errors.New("--db-type is required")
-	}
-	if err := o.checkDriver(); err != nil {
+	if o.source == sourceRadicale {
+		if err := o.checkRadicale(sharingType); err != nil {
+			return nil, err
+		}
+	} else if err := o.checkDatabase(); err != nil {
 		return nil, err
-	}
-	if o.dsn == "" {
-		o.dsn = os.Getenv("GROUPWARE_MIGRATE_DB_DSN")
-	}
-	if o.dsn == "" {
-		return nil, errors.New("give the database with --db-dsn or GROUPWARE_MIGRATE_DB_DSN")
 	}
 	for _, u := range o.users {
 		if strings.TrimSpace(u) == "" {
@@ -149,6 +191,45 @@ func parseMigrate(args []string) (*migrateOptions, error) {
 		}
 	}
 	return &o, nil
+}
+
+// checkDatabase checks the database flags of classic and Nextcloud and
+// falls back to GROUPWARE_MIGRATE_DB_DSN.
+func (o *migrateOptions) checkDatabase() error {
+	if o.dbType == "" {
+		return errors.New("--db-type is required")
+	}
+	if err := o.checkDriver(); err != nil {
+		return err
+	}
+	if o.dsn == "" {
+		o.dsn = os.Getenv("GROUPWARE_MIGRATE_DB_DSN")
+	}
+	if o.dsn == "" {
+		return errors.New("give the database with --db-dsn or GROUPWARE_MIGRATE_DB_DSN")
+	}
+	return nil
+}
+
+// checkRadicale checks the flags of migrate radicale.
+func (o *migrateOptions) checkRadicale(sharingType string) error {
+	if o.storage == "" {
+		return errors.New("--storage is required")
+	}
+	o.sharingType = radicale.SharingKind(sharingType)
+	switch o.sharingType {
+	case radicale.SharingAuto, radicale.SharingNone:
+		if o.sharingPath != "" {
+			return errors.New("--sharing-path needs --sharing-type csv or files")
+		}
+	case radicale.SharingCSV, radicale.SharingFiles:
+	default:
+		return fmt.Errorf("--sharing-type must be auto, csv, files or none, not %q", sharingType)
+	}
+	if o.groupsFolder == "" {
+		return errors.New("--groups-folder must not be empty")
+	}
+	return nil
 }
 
 // mapsByEmail says whether a user whose id is no oCIS login is looked up by
@@ -167,8 +248,16 @@ func (o *migrateOptions) checkDriver() error {
 	return err
 }
 
-// openSource opens the database of the source.
+// openSource opens the database or storage folder of the source.
 func (o *migrateOptions) openSource(ctx context.Context) (migrate.Source, io.Closer, error) {
+	if o.source == sourceRadicale {
+		src, err := radicale.Open(o.storage, radicale.WithSharing(o.sharingType, o.sharingPath), radicale.WithGroupsFolder(o.groupsFolder))
+		if err != nil {
+			return nil, nil, err
+		}
+		// The reader holds nothing open.
+		return src, io.NopCloser(nil), nil
+	}
 	if o.source == sourceNextcloud {
 		driver, err := nextcloud.ParseDriver(o.dbType)
 		if err != nil {
@@ -190,6 +279,10 @@ func (o *migrateOptions) openSource(ctx context.Context) (migrate.Source, io.Clo
 	}
 	return src, src, nil
 }
+
+// noRadicaleAppPasswords is the warning of every Radicale run: devices
+// signed in with the Radicale password, which oCIS does not know.
+const noRadicaleAppPasswords = "no app passwords in Radicale; devices need a new app password"
 
 // errMigrateProblems is a run that finished with problems in the report. The
 // report already names them.
@@ -258,6 +351,9 @@ func (o *migrateOptions) run(ctx context.Context, cfg config.Config, stdout, std
 	if err != nil {
 		return err
 	}
+	if o.source == sourceRadicale {
+		rep.Warnings = append(rep.Warnings, noRadicaleAppPasswords)
+	}
 	if err := rep.WriteText(stdout); err != nil {
 		return err
 	}
@@ -314,10 +410,7 @@ func (o *migrateOptions) mapper(cfg config.Config) (*idmap.Mapper, error) {
 		}
 	}
 	if token == "" && o.usersCSV == "" {
-		name := "classic"
-		if o.source == sourceNextcloud {
-			name = "Nextcloud"
-		}
+		name := map[string]string{sourceClassic: "classic", sourceNextcloud: "Nextcloud", sourceRadicale: "Radicale"}[o.source]
 		return nil, errors.New(name + " users cannot be mapped to oCIS: set GROUPWARE_MIGRATE_OCIS_TOKEN to an administrator access token, or give --users with a CSV file")
 	}
 	return m, nil

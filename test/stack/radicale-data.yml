@@ -1,0 +1,16 @@
+# Gives the service a data volume of its own for the Radicale migration test,
+# so that every storage folder starts from an empty data directory. Only the
+# migration test (STACK_MIGRATE=true) uses this file, and it passes it to
+# `docker compose` itself, after the files in COMPOSE_FILE.
+#
+# The test sets RADICALE_DATA_VOLUME to a volume name that belongs to one
+# storage folder and one run.
+
+services:
+  ocis-groupware:
+    volumes:
+      - radicale-data:/data
+
+volumes:
+  radicale-data:
+    name: ${RADICALE_DATA_VOLUME:?set RADICALE_DATA_VOLUME}

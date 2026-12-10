@@ -1,0 +1,33 @@
+# Users own their folder; members of team share the team's group folder
+# (GROUPS/dGVhbQ== is "team" in base64) and may create it, since Radicale
+# does not create group folders itself.
+
+[root]
+user: .+
+collection:
+permissions: R
+
+[principal]
+user: .+
+collection: {user}
+permissions: RW
+
+[calendars]
+user: .+
+collection: {user}/[^/]+
+permissions: rw
+
+[groups-folder]
+groups: team
+collection: GROUPS
+permissions: RW
+
+[team-folder]
+groups: team
+collection: GROUPS/dGVhbQ==
+permissions: RW
+
+[team-collections]
+groups: team
+collection: GROUPS/dGVhbQ==/[^/]+
+permissions: rw

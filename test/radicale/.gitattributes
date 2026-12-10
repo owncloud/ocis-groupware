@@ -1,0 +1,2 @@
+# Keep the stored items byte for byte (CRLF line ends, non-ASCII text).
+storage/** -text

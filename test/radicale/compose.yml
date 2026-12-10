@@ -1,0 +1,44 @@
+# Radicale servers with seeded calendars and contacts, used to produce the
+# storage folders the migration tests read. One server keeps its shares in a
+# sharing database (type csv), the other has none (type none):
+#
+#   docker compose -f test/radicale/compose.yml up -d --wait
+#   test/radicale/seed.sh
+#   docker compose -f test/radicale/compose.yml down -v
+#
+# The project name and host ports differ from the main compose stack and the
+# other fixtures, so all can run side by side. Not for production.
+
+name: radicale-fixture
+
+x-server: &server
+  build:
+    context: .
+    dockerfile_inline: |
+      FROM python:3.13-slim
+      ARG RADICALE_VERSION
+      RUN pip install --no-cache-dir "radicale==$${RADICALE_VERSION}"
+      ENTRYPOINT ["python", "-m", "radicale", "--config", "/etc/radicale/config"]
+    args:
+      RADICALE_VERSION: ${RADICALE_VERSION:-3.9.3}
+  image: radicale-fixture:${RADICALE_VERSION:-3.9.3}
+  volumes:
+    - ./config:/etc/radicale:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5232/.web/')"]
+    interval: 5s
+    timeout: 5s
+    retries: 20
+
+services:
+  radicale-csv:
+    <<: *server
+    command: ["--sharing-type", "csv"]
+    ports:
+      - "${RADICALE_CSV_PORT:-18100}:5232"
+
+  radicale-none:
+    <<: *server
+    command: ["--sharing-type", "none"]
+    ports:
+      - "${RADICALE_NONE_PORT:-18101}:5232"

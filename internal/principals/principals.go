@@ -98,9 +98,9 @@ type record struct {
 	OCISID     string    `json:"ocis_id,omitempty"`
 	Groups     []Group   `json:"groups,omitempty"`
 	IdentityAt time.Time `json:"identity_at,omitzero"`
-	// MigratedFrom names, per source such as "classic" or "nextcloud", the
-	// user of that installation whose data a migration brought here, see
-	// RecordMigration. A file without it has none.
+	// MigratedFrom names, per source such as "classic", "nextcloud" or
+	// "radicale", the user of that installation whose data a migration brought
+	// here, see RecordMigration. A file without it has none.
 	MigratedFrom map[string]string `json:"migrated_from,omitempty"`
 }
 
