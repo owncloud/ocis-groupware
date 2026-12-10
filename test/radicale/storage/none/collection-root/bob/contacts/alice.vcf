@@ -1,0 +1,7 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:radicale-card-alice
+EMAIL:alice@example.org
+FN:Alice Liddell
+N:Liddell;Alice;;;
+END:VCARD

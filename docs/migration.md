@@ -9,7 +9,8 @@ The command is described in [classic-migrate.md](classic-migrate.md), the mappin
 of users in [classic-user-mapping.md](classic-user-mapping.md) and the routing in
 [routing.md](routing.md). This page puts them in order. A Nextcloud installation
 moves the same way, with `admin migrate nextcloud`; see
-[Moving from Nextcloud](#moving-from-nextcloud).
+[Moving from Nextcloud](#moving-from-nextcloud). A Radicale installation moves
+with `admin migrate radicale`; see [Moving from Radicale](#moving-from-radicale).
 
 ## What you get
 
@@ -120,6 +121,20 @@ The command can be run again. It adds what is new, compares names and contents a
 overwrites nothing. When you migrate in stages, run it again for the remaining
 users. The shares a user made are written when that user is migrated, and a
 recipient who is migrated later still sees them.
+
+## Moving from Radicale
+
+Radicale keeps its data in plain files, so the command reads a storage folder and
+needs no database. The steps are the ones above: stop Radicale and the service, run
+a dry run, read the report, run the command, start the service. The command, its
+flags and the sharing database are described in
+[radicale-migrate.md](radicale-migrate.md).
+
+Two things differ from the classic move. Radicale has no app passwords, so every
+device needs a new app password from ocis-groupware and the new server address.
+There are no classic paths to switch on. And the rules in Radicale's `[rights]`
+section are not stored with the data, so shares they gave are not migrated; the
+report says so and you recreate them.
 
 ## What moves and what does not
 

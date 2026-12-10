@@ -43,8 +43,8 @@ const OwnerPrefix = "migrated-"
 // Share.ResourceID.
 type Source interface {
 	// Name says what the source is, spelled the way the report writes it:
-	// "classic", "Nextcloud". The report words its texts with it, for
-	// example "not an account of the classic installation".
+	// "classic", "Nextcloud", "Radicale". The report words its texts with
+	// it, for example "not an account of the classic installation".
 	Name() string
 	Users(ctx context.Context) ([]source.User, error)
 	Calendars(ctx context.Context) ([]source.Calendar, error)
@@ -382,7 +382,7 @@ func kindOrder(kind string) int {
 func (r *runner) name() string { return r.cfg.Source.Name() }
 
 // sourceKey names the source in the principal's record of migrations, see
-// principals.Registry.RecordMigration: "classic", "nextcloud".
+// principals.Registry.RecordMigration: "classic", "nextcloud", "radicale".
 func (r *runner) sourceKey() string { return strings.ToLower(r.name()) }
 
 // upperFirst starts s with a capital letter.

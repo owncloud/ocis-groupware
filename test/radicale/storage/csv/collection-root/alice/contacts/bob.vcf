@@ -1,0 +1,7 @@
+BEGIN:VCARD
+VERSION:3.0
+UID:radicale-card-bob
+EMAIL:bob@example.org
+FN:Bob Builder
+N:Builder;Bob;;;
+END:VCARD

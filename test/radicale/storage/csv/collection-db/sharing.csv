@@ -1,0 +1,6 @@
+ShareType;PathOrToken;PathMapped;Conversion;Owner;User;Permissions;EnabledByOwner;EnabledByUser;HiddenByOwner;HiddenByUser;TimestampCreated;TimestampUpdated;Properties;Actions
+map;/bob/alice-work/;/alice/work/;none;alice;bob;rw;True;True;False;False;1796918003;1796918003;;
+map;/{user}/team-work/;/alice/work/;none;alice;:team;preu;True;True;False;False;1796918003;1796918003;;
+map;/alice/bob-projects/;/bob/projects/;none;bob;alice;rw;True;True;False;False;1796918003;1796918003;;
+map;/bob/alice-contacts/;/alice/contacts/;none;alice;bob;r;False;False;False;True;1796918003;1796918003;;
+token;/.token/v1/3R5ptjsHRc6_Wl4nLQiHLgBPX_25Yv9EtbAlP09W144v/;/alice/personal/;none;alice;alice;rp;True;False;False;True;1796918003;1796918003;;

@@ -1,0 +1,12 @@
+ShareType;PathOrToken;PathMapped;Conversion;Owner;User;Permissions;EnabledByOwner;EnabledByUser;HiddenByOwner;HiddenByUser;TimestampCreated;TimestampUpdated;Properties;Actions
+map;/bob/work-from-alice/;/alice/cal-work/;none;alice;bob;rw;True;True;False;False;1780000000;1780000000;{};{}
+map;/carol/work-readonly/;/alice/cal-work/;none;alice;carol;r;True;True;False;False;1780000000;1780000000;{};{}
+map;/{user}/alice-people/;/alice/contacts/;none;alice;:staff,ops;repu;True;True;False;False;1780000000;1780000000;{};{}
+map;/carol/not-accepted/;/alice/contacts/;none;alice;carol;r;True;False;False;False;1780000000;1780000000;{};{}
+map;/bob/off/;/alice/cal-work/;none;alice;bob;r;False;True;False;False;1780000000;1780000000;{};{}
+map;/{user}/by-domain/;/alice/cal-work/;none;alice;@example.org;r;True;True;False;False;1780000000;1780000000;{};{}
+map;/bob/group-cal/;/GROUPS/c3RhZmY=/team-cal/;none;bob;bob;r;True;True;False;False;1780000000;1780000000;{};{}
+map;/bob/bdays/;/alice/contacts/;bday;alice;bob;r;True;True;False;False;1780000000;1780000000;{};{}
+token;/.token/v1/AAAAAAAAAAAAAAAAAAAAAAAA/;/alice/cal-work/;none;alice;alice;r;True;False;False;False;1780000000;1780000000;{};{}
+token;/.token/v1/BBBBBBBBBBBBBBBBBBBBBBBB/;/alice/contacts/;none;alice;alice;rw;True;False;False;False;1780000000;1780000000;{};{}
+token;/.token/v1/CCCCCCCCCCCCCCCCCCCCCCCC/;/alice/cal-work/;none;alice;alice;r;False;False;False;False;1780000000;1780000000;{};{}

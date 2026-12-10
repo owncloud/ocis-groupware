@@ -911,6 +911,15 @@ calendars that hold only tasks. See
 [docs/nextcloud-database.md](docs/nextcloud-database.md) for the schema it reads and
 [docs/migration.md](docs/migration.md#moving-from-nextcloud) for the move.
 
+### Migrating from Radicale
+
+`admin migrate radicale --storage <dir>` does the same for the storage folder of a Radicale
+installation, with its sharing database if it has one (`--sharing-type auto|csv|files|none`).
+It takes the same shared flags and also needs the service stopped, and Radicale should be
+stopped too. A Radicale user name is the oCIS username unless a `--users` file says
+otherwise. Radicale has no app passwords, so devices need a new one. See
+[docs/radicale-migrate.md](docs/radicale-migrate.md).
+
 ## Docker
 
 Released images are published to Docker Hub as
@@ -1019,6 +1028,15 @@ it after the other stack tests on the `ingress-compat` entry. By hand, with the 
 up with the classic paths:
 `STACK_MIGRATE=true go test -tags stack -count=1 -run TestMigrateClassicInstance ./test/stack/`.
 Run it once per stack: a second run finds the data of the first.
+
+`TestMigrateRadicale` does the same for the Radicale storage folders of `test/radicale`
+(`storage/csv` and `storage/none`). Each runs with a data volume of its own from
+`test/stack/radicale-data.yml` and fresh oCIS users, mounts the folder into a one-off
+`admin migrate radicale` container, and checks the report totals and what alice, bob and a
+group member see over `/dav`. It needs `STACK_MIGRATE=true` and Docker access, but not the
+classic paths. CI runs it after the Nextcloud migration test (`TestMigrateNextcloud`) on the
+`ingress-compat` entry. By hand:
+`STACK_MIGRATE=true go test -tags stack -count=1 -run TestMigrateRadicale ./test/stack/`.
 
 CI boots the stack with `OCIS_VERSION=8.2.2` and runs them on every pull request. The
 tests are behind the `stack` build tag, so `task test` leaves them alone:

@@ -136,6 +136,21 @@ func TestUserRunListsOnlyTheSelectedUsersSkips(t *testing.T) {
 	}
 }
 
+func TestUserRunKeepsInstallationWideSkips(t *testing.T) {
+	skipped := []source.Skipped{
+		{What: "rights rules", Detail: "not read"},
+		{What: "disabled share", Owner: "alice", Name: "work", Detail: "off"},
+	}
+	e := newEnv(t, "s")
+	src := namedSource{fakeSource: small(), name: "Radicale", skipped: skipped}
+	// An entry without an owner concerns the whole installation, so a run
+	// for bob lists it too.
+	rep := runIt(t, e, src, func(c *Config) { c.Users = []string{"bob"} })
+	if want := []NotMigrated{{What: "rights rules", Detail: "not read"}}; !slices.Equal(rep.NotMigrated, want) {
+		t.Fatalf("not migrated for bob = %+v, want %+v", rep.NotMigrated, want)
+	}
+}
+
 func TestFederatedSharesHaveTheirOwnWording(t *testing.T) {
 	e := newEnv(t, "s")
 	src := small()

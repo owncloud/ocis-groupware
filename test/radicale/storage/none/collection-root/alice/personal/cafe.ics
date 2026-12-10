@@ -1,0 +1,14 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//ocis-groupware//radicale fixture//EN
+BEGIN:VEVENT
+UID:radicale-cafe
+DTSTART:20261215T150000Z
+DTEND:20261215T160000Z
+DESCRIPTION:Kaffee und Kuchen – über das Jahr reden. Ein langer Text\, d
+ er die Zeile umbricht: äöüß €.
+DTSTAMP:20261201T090000Z
+LOCATION:Café Schöne Aussicht\, Straße 1
+SUMMARY:Café with Zoë in Köln
+END:VEVENT
+END:VCALENDAR
