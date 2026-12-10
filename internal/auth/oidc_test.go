@@ -381,9 +381,21 @@ func TestOIDCVerifierForgedTokensDoNotRefetchKeysEveryTime(t *testing.T) {
 	}
 
 	// After the cooldown a miss may fetch again, so that a rotated key is found.
+	//
+	// go-oidc shares one key set request between callers. Its goroutine
+	// hands out the result before it clears the shared request, so a call
+	// that arrives in between gets the previous result without asking the
+	// identity provider. The next call asks. Try a few times, so the test
+	// checks that a fetch happens after the cooldown, not which call makes it.
 	clk.advance(2 * jwksCooldown)
 	before := idp.jwksHits.Load()
-	_, _ = v.Verify(context.Background(), bad)
+	deadline := time.Now().Add(5 * time.Second)
+	for idp.jwksHits.Load() == before && time.Now().Before(deadline) {
+		_, _ = v.Verify(context.Background(), bad)
+		if idp.jwksHits.Load() == before {
+			time.Sleep(time.Millisecond)
+		}
+	}
 	if idp.jwksHits.Load() == before {
 		t.Error("no key set request after the cooldown")
 	}
