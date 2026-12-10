@@ -47,7 +47,7 @@ const eventKeys = {
 } satisfies Record<keyof GraphEvent, 1>
 const folderKeys = {
   id: 1, displayName: 1, 'groupware.isDefault': 1, 'groupware.canEdit': 1,
-  'groupware.canShare': 1, 'groupware.owner': 1
+  'groupware.canShare': 1, 'groupware.owner': 1, 'groupware.isColleagues': 1
 } satisfies Record<keyof GraphContactFolder, 1>
 const contactKeys = {
   id: 1, '@odata.etag': 1, changeKey: 1, parentFolderId: 1, lastModifiedDateTime: 1,
@@ -278,6 +278,14 @@ describe('contacts', () => {
     expect(await client.listContacts()).toHaveLength(contacts.value.length)
   })
 
+  it('asks for the largest page when a top is given', async () => {
+    const { client, calls } = fake({
+      [`GET ${graph}/me/contactFolders/f1/contacts`]: { status: 200, data: contacts }
+    })
+    await client.listContacts('f1', 1000)
+    expect(calls[0].params).toEqual({ $top: '1000' })
+  })
+
   it('writes folders and contacts', async () => {
     const { client, calls } = fake({
       [`POST ${graph}/me/contactFolders`]: { status: 201, data: contactFolder },
@@ -439,6 +447,34 @@ describe('sharing', () => {
     expect(await client.searchUsers('mar')).toEqual([{ id: 'u1', displayName: 'Marie Curie' }])
     expect(await client.searchGroups('phy')).toEqual([{ id: 'g1', displayName: 'physics-lovers' }])
     expect(calls.map((c) => c.params)).toEqual([{ $search: 'mar', $top: '10' }, { $search: 'phy', $top: '10' }])
+  })
+})
+
+describe('contact search', () => {
+  it('searches all contacts and gives one entry per address', async () => {
+    const { client, calls } = fake({
+      [`GET /graph/v1.0/me/contacts`]: {
+        status: 200,
+        data: {
+          value: [
+            {
+              id: 'c1',
+              displayName: 'Ada Lovelace',
+              emailAddresses: [
+                { name: '', address: 'ada@x' },
+                { name: '', address: 'ada@y' }
+              ]
+            },
+            { id: 'c2', displayName: 'No Mail', emailAddresses: [] }
+          ]
+        }
+      }
+    })
+    expect(await client.searchContacts('ada')).toEqual([
+      { name: 'Ada Lovelace', address: 'ada@x' },
+      { name: 'Ada Lovelace', address: 'ada@y' }
+    ])
+    expect(calls[0].params).toEqual({ $search: '"ada"', $top: '20' })
   })
 })
 

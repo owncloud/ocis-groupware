@@ -14,7 +14,7 @@ import (
 // server down and returns. It takes a unix listener and nothing else, so a
 // network listener cannot be handed to it by mistake. Closing the listener
 // does not remove the socket file; the caller does that.
-func Serve(ctx context.Context, l *net.UnixListener, reg Registry, logger *slog.Logger) error {
+func Serve(ctx context.Context, l *net.UnixListener, reg Registry, logger *slog.Logger, opts ...Option) error {
 	if l == nil {
 		return errors.New("admin: no listener")
 	}
@@ -22,7 +22,7 @@ func Serve(ctx context.Context, l *net.UnixListener, reg Registry, logger *slog.
 		logger = slog.New(slog.DiscardHandler)
 	}
 	srv := &http.Server{
-		Handler: Handler(reg, logger),
+		Handler: Handler(reg, logger, opts...),
 		// A client that connects and sends nothing, or trickles a request,
 		// must not hold the service's shutdown.
 		ReadHeaderTimeout: 10 * time.Second,

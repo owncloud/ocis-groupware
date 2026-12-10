@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import folders from '../../../internal/graphapi/testdata/contract/contact-folders.json'
 import contacts from '../../../internal/graphapi/testdata/contract/contacts.json'
@@ -23,7 +23,7 @@ const deleteContactFolder = vi.fn()
 vi.mock('../../src/composables/useApi', () => {
   const client = {
     listContactFolders: () => Promise.resolve(structuredClone(folders.value)),
-    listContacts: (id: string) => listContacts(id),
+    listContacts: (...a: unknown[]) => listContacts(...a),
     createContact: (...a: unknown[]) => createContact(...a),
     updateContact: (...a: unknown[]) => updateContact(...a),
     deleteContact: (...a: unknown[]) => deleteContact(...a),
@@ -746,5 +746,63 @@ describe('the contacts page', () => {
       expect(w.find('[data-testid="contact-form"]').exists()).toBe(true)
       w.unmount()
     })
+  })
+})
+
+describe('the colleague address book', () => {
+  const colleagues = {
+    id: 'Y29sbGVhZ3Vlcw',
+    displayName: 'Kollegen',
+    'groupware.isDefault': false,
+    'groupware.canEdit': false,
+    'groupware.canShare': false,
+    'groupware.isColleagues': true,
+    'groupware.owner': { name: '' }
+  }
+  const colleague = { ...contact, id: 'col.ada', displayName: 'Ada Lovelace', parentFolderId: colleagues.id }
+
+  beforeEach(() => {
+    folders.value.push(colleagues as (typeof folders.value)[number])
+    listContacts.mockImplementation((id: string) =>
+      Promise.resolve(
+        id === colleagues.id
+          ? [colleague]
+          : id === personal.id
+            ? contacts.value
+            : [{ ...contact, id: 'team.marie', parentFolderId: id }]
+      )
+    )
+  })
+  afterEach(() => {
+    folders.value.pop()
+  })
+
+  const colleagueCalls = () => listContacts.mock.calls.filter((c) => c[0] === colleagues.id)
+
+  it('is not read while all address books are shown', async () => {
+    const w = await open()
+    expect(colleagueCalls()).toHaveLength(0)
+    expect(names(w)).not.toContain('Ada Lovelace')
+  })
+
+  it('is read in the largest pages when it is chosen, and dropped again after', async () => {
+    const w = await open()
+    const items = w.findAll('[data-testid="folder-item"]')
+    await items[2].trigger('click')
+    await flushPromises()
+    expect(colleagueCalls()).toEqual([[colleagues.id, 1000]])
+    expect(names(w)).toEqual(['Ada Lovelace'])
+    await w.find('[data-testid="folder-all"]').trigger('click')
+    await flushPromises()
+    expect(names(w)).not.toContain('Ada Lovelace')
+  })
+
+  it('shows a translated name instead of the one the server sends', async () => {
+    const w = await open()
+    const item = w.findAll('[data-testid="folder-item"]')[2]
+    expect(item.text()).toContain('Colleagues')
+    expect(item.text()).not.toContain('Kollegen')
+    await item.trigger('click')
+    expect(w.get('h1').text()).toBe('Colleagues')
   })
 })

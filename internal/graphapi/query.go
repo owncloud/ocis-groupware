@@ -1,6 +1,7 @@
 package graphapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"reflect"
@@ -29,12 +30,28 @@ func checkOptions(r *http.Request) *apiError {
 		if strings.HasPrefix(k, "$") {
 			switch k {
 			case "$top", "$skip", "$select", "$orderby", "$filter":
+			case "$search":
+				if !searchAllowed(r) {
+					return notImplementedOption(k)
+				}
 			default:
 				return notImplementedOption(k)
 			}
 		}
 	}
 	return nil
+}
+
+type searchKey struct{}
+
+// allowSearch marks a request as one whose list serves $search.
+func allowSearch(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), searchKey{}, true))
+}
+
+func searchAllowed(r *http.Request) bool {
+	ok, _ := r.Context().Value(searchKey{}).(bool)
+	return ok
 }
 
 // jsonFields returns the JSON names of the fields of a struct type.

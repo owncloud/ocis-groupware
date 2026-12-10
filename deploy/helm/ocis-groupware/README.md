@@ -66,6 +66,12 @@ repository for what each one does.
 | `legacyTokenSecret.value` | `GROUPWARE_LEGACY_TOKEN_SECRET` | `""` | The classic instance secret; the chart stores it in a Secret |
 | `legacyTokenSecret.existingSecret` | | `""` | Read it from a Secret that exists instead |
 | `legacyTokenSecret.key` | | `legacy-token-secret` | The key in that Secret |
+| `colleagues.ldap.uri` | `GROUPWARE_LDAP_URI` | `""` | The LDAPS address of the oCIS user directory. When empty the chart sets none of the `colleagues.ldap` variables and the service uses its defaults |
+| `colleagues.ldap.bindDN` | `GROUPWARE_LDAP_BIND_DN` | `""` | Empty keeps `uid=reva,ou=sysusers,o=libregraph-idm`. Never use the `libregraph` account |
+| `colleagues.ldap.existingSecret` | `GROUPWARE_LDAP_BIND_PASSWORD` | `""` | A Secret that holds the bind password, read through `secretKeyRef`. Required when `colleagues.ldap.uri` is set; the chart fails to render without it |
+| `colleagues.ldap.passwordKey` | | `bind-password` | The key of the password in that Secret |
+| `colleagues.ldap.caConfigMap` | `GROUPWARE_LDAP_CACERT` | `""` | A ConfigMap that holds the CA of the LDAPS certificate; the chart mounts it and sets the variable to the file |
+| `colleagues.ldap.caKey` | | `ca.crt` | The key of the CA in that ConfigMap |
 
 The legacy token secret is only needed to accept app tokens imported from a classic
 installation. Keep it out of a values file that is committed: create the Secret
@@ -73,6 +79,13 @@ yourself and name it in `legacyTokenSecret.existingSecret`.
 
 If oCIS uses a certificate that the image does not trust, give the bundle through
 `oidcCA`. It covers the issuer and the Graph address, which use the same file.
+
+The colleague address book reads the oCIS user directory over LDAPS and needs the
+`colleagues.ldap` values. oCIS has to publish its LDAPS port (`IDM_LDAPS_ADDR`) inside the
+cluster, with a certificate for the name the service uses, and the bind password is the
+`reva` service password of oCIS. The other colleague settings
+(`GROUPWARE_COLLEAGUES_ENABLED`, `GROUPWARE_COLLEAGUES_EMAIL`,
+`GROUPWARE_COLLEAGUES_SYNC_INTERVAL`) go through `extraEnv`.
 
 ### The admin socket
 

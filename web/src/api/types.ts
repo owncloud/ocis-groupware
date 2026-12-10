@@ -48,6 +48,12 @@ export interface EmailAddress {
   address: string
 }
 
+// A person found by searching the contacts, for completing an attendee.
+export interface ContactSuggestion {
+  name: string
+  address: string
+}
+
 export interface Attendee {
   type: string
   status: { response: string; time?: string }
@@ -146,6 +152,8 @@ export interface GraphContactFolder {
   'groupware.canEdit': boolean
   'groupware.canShare': boolean
   'groupware.owner': OwnerName
+  // True on the read-only colleague book, absent on every other folder.
+  'groupware.isColleagues'?: boolean
 }
 
 export interface ContactFolderInput {

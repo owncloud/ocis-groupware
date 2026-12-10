@@ -28,3 +28,11 @@ ingress:
   exposeOps: true
   annotations:
     nginx.ingress.kubernetes.io/proxy-body-size: 64m
+colleagues:
+  ldap:
+    uri: ldaps://ocis.ocis.svc:9235
+    bindDN: uid=reva,ou=sysusers,o=libregraph-idm
+    existingSecret: ocis-ldap-bind
+    passwordKey: bind-password
+    caConfigMap: ocis-idm-ca
+    caKey: ldap.crt

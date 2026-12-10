@@ -6,6 +6,7 @@
 package graphapi
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -50,8 +51,23 @@ type Config struct {
 	// ContactFolders decides which address books a user sees. Nil shows each
 	// user their own address books only.
 	ContactFolders ContactFolderSource
+	// Colleagues is the shared colleague address book. Nil shows no colleague
+	// folder. Every read of the book goes through it, with the caller's owner.
+	Colleagues ColleagueBook
 	// Logger receives faults. Nil discards them.
 	Logger *slog.Logger
+}
+
+// ColleagueBook is the colleague address book as one caller sees it.
+// colleagues.Book implements it.
+type ColleagueBook interface {
+	// Collection returns the book, or false when it is off or not synced.
+	Collection(ctx context.Context, caller string) (store.Collection, bool, error)
+	// ListObjects lists the cards the caller may see.
+	ListObjects(ctx context.Context, caller string, opts store.ListOptions) ([]store.Object, error)
+	// GetObject returns a card, or store.ErrNotFound when the caller may not
+	// see it.
+	GetObject(ctx context.Context, caller, name string) (store.Object, error)
 }
 
 // Option customizes the facade.

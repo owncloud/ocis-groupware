@@ -1,4 +1,6 @@
 {{- $ca := or .Values.oidcCA.pem .Values.oidcCA.existingConfigMap .Values.oidcCA.existingSecret -}}
+{{- $ldapCA := "" -}}
+{{- if .Values.colleagues.ldap.uri }}{{ $ldapCA = .Values.colleagues.ldap.caConfigMap }}{{ end -}}
 {{- $socketDir := include "ocis-groupware.socketDir" . -}}
 apiVersion: apps/v1
 kind: Deployment
@@ -108,6 +110,25 @@ spec:
                   name: {{ include "ocis-groupware.legacySecretName" . }}
                   key: {{ .Values.legacyTokenSecret.key }}
             {{- end }}
+            {{- with .Values.colleagues.ldap }}
+            {{- if .uri }}
+            - name: GROUPWARE_LDAP_URI
+              value: {{ .uri | quote }}
+            {{- with .bindDN }}
+            - name: GROUPWARE_LDAP_BIND_DN
+              value: {{ . | quote }}
+            {{- end }}
+            - name: GROUPWARE_LDAP_BIND_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "colleagues.ldap.existingSecret is required when colleagues.ldap.uri is set" .existingSecret | quote }}
+                  key: {{ .passwordKey | quote }}
+            {{- if .caConfigMap }}
+            - name: GROUPWARE_LDAP_CACERT
+              value: {{ printf "/etc/ocis-groupware/ldap-ca/%s" .caKey | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -131,6 +152,11 @@ spec:
               mountPath: /etc/ocis-groupware/ca
               readOnly: true
             {{- end }}
+            {{- if $ldapCA }}
+            - name: ldap-ca
+              mountPath: /etc/ocis-groupware/ldap-ca
+              readOnly: true
+            {{- end }}
             {{- if $socketDir }}
             - name: admin-socket
               mountPath: {{ $socketDir }}
@@ -152,6 +178,11 @@ spec:
           configMap:
             name: {{ include "ocis-groupware.caConfigMapName" . }}
           {{- end }}
+        {{- end }}
+        {{- if $ldapCA }}
+        - name: ldap-ca
+          configMap:
+            name: {{ $ldapCA | quote }}
         {{- end }}
         {{- if $socketDir }}
         - name: admin-socket

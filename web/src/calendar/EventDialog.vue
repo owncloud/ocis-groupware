@@ -283,18 +283,45 @@
       <div class="gw-event-attendee-add">
         <oc-text-input
           id="gw-attendee-input"
+          ref="attendeeField"
           v-model="attendeeText"
           type="email"
           :label="$gettext('Email address')"
           :error-message="attendeeMessage"
           class="oc-mb-s"
           data-testid="attendee-input"
-          @keydown.enter.prevent="addAttendee"
+          autocomplete="off"
+          @keydown="onAttendeeKey"
         />
         <oc-button variation="passive" appearance="outline" data-testid="attendee-add" @click="addAttendee">
           {{ $gettext('Add') }}
         </oc-button>
       </div>
+      <ul
+        v-if="suggestions.length > 0"
+        id="gw-attendee-suggestions"
+        class="oc-list gw-attendee-suggestions"
+        role="listbox"
+        :aria-label="$gettext('Suggestions')"
+      >
+        <li
+          v-for="(s, i) in suggestions"
+          :id="`gw-attendee-suggestion-${i}`"
+          :key="s.address"
+          role="option"
+          tabindex="-1"
+          class="gw-attendee-suggestion"
+          :class="{ 'gw-attendee-suggestion-active': i === active }"
+          :aria-selected="i === active ? 'true' : 'false'"
+          data-testid="attendee-suggestion"
+          @click="chooseSuggestion(s)"
+          @keydown.enter.prevent="chooseSuggestion(s)"
+          @mousemove="active = i"
+        >
+          <oc-avatar :user-name="s.name || s.address" :width="24" />
+          <span class="oc-text-truncate">{{ s.name ? `${s.name} <${s.address}>` : s.address }}</span>
+        </li>
+      </ul>
 
       <oc-textarea
         id="gw-event-notes"
@@ -316,11 +343,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, watch, watchEffect } from 'vue'
 import { Info } from 'luxon'
 import { useGettext } from 'vue3-gettext'
 import GwModal from '../components/GwModal.vue'
-import type { EventInput, GraphCalendar } from '../api/types'
+import type { ContactSuggestion, EventInput, GraphCalendar } from '../api/types'
 import {
   attendeeError,
   changeFromForms,
@@ -336,6 +363,9 @@ import { zoneNames } from './zones'
 defineOptions({ name: 'EventDialog' })
 
 const props = defineProps<{
+  // Looks for contacts and colleagues to complete an attendee. Without it
+  // the field takes only what is typed.
+  searchContacts?: (term: string) => Promise<ContactSuggestion[]>
   title: string
   form: EventForm
   // The calendars the event can be created in.
@@ -487,6 +517,102 @@ function addAttendee(): boolean {
   return true
 }
 
+// The suggestions wait until the typing stops, and only the newest search may
+// write its answer.
+const minSearchLength = 2
+const searchDelay = 250
+const found = ref<ContactSuggestion[]>([])
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let searchCounter = 0
+
+const suggestions = computed(() =>
+  found.value.filter((s) => s.address && attendeeError(s.address, edited.attendees) === undefined)
+)
+
+// The suggestion the arrow keys point at. It is not chosen before Enter.
+const active = ref(-1)
+watch(suggestions, () => (active.value = -1))
+
+// The text field of the design system hands the attributes it does not know
+// to its root element as well as to the input. The combobox roles belong on
+// the input only, so they are set on it directly.
+const attendeeField = ref<{ $el: HTMLElement }>()
+watchEffect(
+  () => {
+    const input = attendeeField.value?.$el.querySelector('input')
+    if (!input) {
+      return
+    }
+    input.setAttribute('role', 'combobox')
+    input.setAttribute('aria-autocomplete', 'list')
+    input.setAttribute('aria-controls', 'gw-attendee-suggestions')
+    input.setAttribute('aria-expanded', suggestions.value.length > 0 ? 'true' : 'false')
+    if (active.value >= 0) {
+      input.setAttribute('aria-activedescendant', `gw-attendee-suggestion-${active.value}`)
+    } else {
+      input.removeAttribute('aria-activedescendant')
+    }
+  },
+  { flush: 'post' }
+)
+
+function onAttendeeKey(event: KeyboardEvent) {
+  const count = suggestions.value.length
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    if (count > 0 && active.value >= 0) {
+      chooseSuggestion(suggestions.value[active.value])
+    } else {
+      addAttendee()
+    }
+  } else if (count === 0) {
+    return
+  } else if (event.key === 'ArrowDown') {
+    event.preventDefault()
+    active.value = (active.value + 1) % count
+  } else if (event.key === 'ArrowUp') {
+    event.preventDefault()
+    active.value = (active.value - 1 + count) % count
+  } else if (event.key === 'Escape') {
+    // Only the list closes, not the dialog around it.
+    event.preventDefault()
+    event.stopPropagation()
+    clearTimeout(searchTimer)
+    searchCounter++
+    found.value = []
+  }
+}
+
+watch(attendeeText, (text) => {
+  clearTimeout(searchTimer)
+  const mine = ++searchCounter
+  const term = text.trim()
+  if (!props.searchContacts || term.length < minSearchLength) {
+    found.value = []
+    return
+  }
+  searchTimer = setTimeout(async () => {
+    try {
+      const result = await props.searchContacts!(term)
+      if (mine === searchCounter) {
+        found.value = result
+      }
+    } catch {
+      // Completion is a help: typing the address still works.
+      if (mine === searchCounter) {
+        found.value = []
+      }
+    }
+  }, searchDelay)
+})
+onBeforeUnmount(() => clearTimeout(searchTimer))
+
+function chooseSuggestion(s: ContactSuggestion) {
+  edited.attendees.push({ type: 'required', name: s.name, address: s.address })
+  attendeeProblem.value = undefined
+  attendeeText.value = ''
+}
+
 function removeAttendee(address: string) {
   const i = edited.attendees.findIndex((a) => a.address === address)
   if (i >= 0) {
@@ -600,6 +726,25 @@ function submit() {
 .gw-attendee-who {
   flex: 1 1 auto;
   min-width: 0;
+}
+.gw-attendee-suggestions {
+  max-height: 12rem;
+  overflow-y: auto;
+  margin: 0 0 var(--oc-space-small);
+  border: 1px solid var(--oc-color-border);
+  border-radius: 5px;
+}
+.gw-attendee-suggestion {
+  display: flex;
+  align-items: center;
+  gap: var(--oc-space-small);
+  min-height: 2.25rem;
+  padding: 0 var(--oc-space-small);
+  cursor: pointer;
+}
+.gw-attendee-suggestion:hover,
+.gw-attendee-suggestion-active {
+  background: var(--oc-color-background-hover);
 }
 .gw-event-attendee-add {
   display: flex;

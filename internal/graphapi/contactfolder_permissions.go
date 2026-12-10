@@ -19,7 +19,7 @@ func (s sharedContactFolders) ContactFolders(ctx context.Context, user principal
 	}
 	out := make([]ContactFolderEntry, len(all))
 	for i, e := range all {
-		out[i] = ContactFolderEntry(e)
+		out[i] = ContactFolderEntry{Collection: e.Collection, OwnerName: e.OwnerName}
 	}
 	return out, nil
 }
@@ -28,7 +28,7 @@ func (a *Handler) contactFolderPermissionRoutes() []route {
 	pr := permissionRoutes{a: a, noun: "contact folder",
 		find: func(ctx context.Context, user principals.Principal, id string) (CalendarEntry, *apiError) {
 			e, _, aerr := a.findContactFolder(ctx, user, id)
-			return CalendarEntry(e), aerr
+			return CalendarEntry{Collection: e.Collection, OwnerName: e.OwnerName}, aerr
 		}}
 	return pr.routes("me/contactFolders/{id}/permissions")
 }

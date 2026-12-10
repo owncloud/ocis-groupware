@@ -397,7 +397,7 @@ const title = computed(() => {
     const id = group.value.id
     return groupCards.value.find((g) => g.id === id)?.name ?? $gettext('Group')
   }
-  return currentFolder.value?.displayName ?? $gettext('All contacts')
+  return currentFolder.value ? folderName(currentFolder.value) : $gettext('All contacts')
 })
 
 // The address books a new contact may go into: the chosen one, or every one
@@ -455,19 +455,48 @@ watch(isSideBarOpen, (open) => {
 // longer wanted cannot replace the list.
 let loadCounter = 0
 
+// The colleague book can hold every user of the directory, so it is read only
+// while it is the chosen address book.
+const isColleagues = (f: GraphContactFolder) => f['groupware.isColleagues'] === true
+const colleagueFolderIds = () => folders.value.filter(isColleagues).map((f) => f.id)
+// The server hands out at most this many contacts per page.
+const colleaguePageSize = 1000
+
+function folderName(f: GraphContactFolder): string {
+  return isColleagues(f) ? $gettext('Colleagues') : f.displayName
+}
+
+function readFolder(f: GraphContactFolder) {
+  return run($gettext('Could not load the contacts'), (c) =>
+    isColleagues(f) ? c.listContacts(f.id, colleaguePageSize) : c.listContacts(f.id)
+  )
+}
+
 async function loadContacts() {
   const mine = ++loadCounter
   loadingContacts.value = true
-  const lists = await Promise.all(
-    folders.value.map((f) =>
-      run($gettext('Could not load the contacts'), (c) => c.listContacts(f.id))
-    )
-  )
+  const wanted = folders.value.filter((f) => !isColleagues(f) || f.id === folderId.value)
+  const lists = await Promise.all(wanted.map(readFolder))
   if (mine !== loadCounter) return
   contacts.value = lists.flatMap((l) => l ?? [])
   if (!contacts.value.some((c) => c.id === selectedId.value)) selectedId.value = null
   loadingContacts.value = false
 }
+
+// Choosing the colleague book reads it, and choosing another one drops its
+// contacts again.
+let colleagueCounter = 0
+watch(folderId, async (id, before) => {
+  const book = folders.value.find((f) => f.id === id && isColleagues(f))
+  if (before && colleagueFolderIds().includes(before)) {
+    contacts.value = contacts.value.filter((c) => c.parentFolderId !== before)
+  }
+  if (!book) return
+  const mine = ++colleagueCounter
+  const list = await readFolder(book)
+  if (mine !== colleagueCounter || folderId.value !== book.id) return
+  contacts.value = [...contacts.value.filter((c) => c.parentFolderId !== book.id), ...(list ?? [])]
+})
 
 function selectFolder(id: string | null) {
   folderId.value = id

@@ -39,12 +39,13 @@
         >
           <oc-icon name="contacts-book" fill-type="line" />
           <span class="gw-list-text">
-            <span class="name oc-text-truncate">{{ folder.displayName }}</span>
+            <span class="name oc-text-truncate">{{ folderName(folder) }}</span>
             <span v-if="sharedNote(folder)" class="gw-list-note oc-text-truncate">{{
               sharedNote(folder)
             }}</span>
           </span>
-          <span class="gw-count">{{ counts[folder.id] ?? 0 }}</span>
+          <span v-if="folder['groupware.isColleagues'] && counts[folder.id] === undefined" class="gw-count">…</span>
+          <span v-else class="gw-count">{{ counts[folder.id] ?? 0 }}</span>
         </oc-button>
       </li>
     </ul>
@@ -135,7 +136,14 @@ const { $gettext } = useGettext()
 function sharedNote(folder: GraphContactFolder): string {
   if (folder['groupware.canShare']) return ''
   const access = folder['groupware.canEdit'] ? $gettext('Can edit') : $gettext('Read only')
-  return `${folder['groupware.owner'].name} · ${access}`
+  const owner = folder['groupware.owner'].name
+  return owner ? `${owner} · ${access}` : access
+}
+
+// The colleague book is named by the server in English. The web application
+// shows its own translation.
+function folderName(folder: GraphContactFolder): string {
+  return folder['groupware.isColleagues'] ? $gettext('Colleagues') : folder.displayName
 }
 </script>
 

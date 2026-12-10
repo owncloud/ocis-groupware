@@ -123,6 +123,9 @@ type Registry struct {
 	now      func() time.Time
 	syncDir  func(dir string) error
 
+	// reserved holds owners no principal may have, see WithReservedOwners.
+	reserved map[string]bool
+
 	// mu guards the maps below. Writers hold it while they write a file, so
 	// that the files and the maps change together. Readers therefore wait
 	// for a login that changed a name or created a principal; logins that
@@ -242,6 +245,9 @@ func (r *Registry) load() error {
 			continue
 		}
 		dir := filepath.Join(owners, e.Name())
+		if r.isReservedDir(dir) {
+			continue
+		}
 		r.removeTempFiles(dir)
 		rec, err := r.readRecord(dir)
 		if errors.Is(err, os.ErrNotExist) {
@@ -284,6 +290,16 @@ func (r *Registry) load() error {
 		r.principals[rec.Owner] = rec
 	}
 	return nil
+}
+
+// isReservedDir reports whether dir is the data directory of a reserved owner.
+func (r *Registry) isReservedDir(dir string) bool {
+	for o := range r.reserved {
+		if r.ownerDir(o) == dir {
+			return true
+		}
+	}
+	return false
 }
 
 // removeTempFiles deletes temporary principal and app password files in
@@ -371,6 +387,9 @@ func (r *Registry) readRecord(dir string) (record, error) {
 func (r *Registry) Provision(ctx context.Context, sub, username, displayName string) (Principal, bool, error) {
 	if err := store.ValidateOwner(sub); err != nil {
 		return Principal{}, false, fmt.Errorf("principals: invalid sub: %w", err)
+	}
+	if r.reserved[sub] {
+		return Principal{}, false, fmt.Errorf("principals: %w: %q is reserved", store.ErrInvalidName, sub)
 	}
 	if err := store.ValidateName(username); err != nil {
 		return Principal{}, false, fmt.Errorf("principals: invalid username: %w", err)
@@ -764,4 +783,19 @@ func (r *Registry) Bind(ctx context.Context, ocisID, sub string) (Principal, boo
 	r.principals[rec.Owner] = rec
 	r.bySub[sub] = rec.Owner
 	return rec.principal(), true, nil
+}
+
+// WithReservedOwners makes the registry refuse the given owners: Provision
+// of such a sub fails with store.ErrInvalidName, and load ignores a
+// principal file in their directory. They name storage that belongs to the
+// service itself, such as the colleague address book.
+func WithReservedOwners(owners ...string) Option {
+	return func(r *Registry) {
+		if r.reserved == nil {
+			r.reserved = make(map[string]bool)
+		}
+		for _, o := range owners {
+			r.reserved[o] = true
+		}
+	}
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/owncloud/ocis-groupware/internal/admin"
+	"github.com/owncloud/ocis-groupware/internal/colleagues"
 	"github.com/owncloud/ocis-groupware/internal/principals"
 )
 
@@ -51,7 +53,7 @@ func startService(t *testing.T) *service {
 
 // startServiceWith is startService with a hook that runs on the data
 // directory before the registry reads it.
-func startServiceWith(t *testing.T, prepare func(dir string, st *filestore.Store)) *service {
+func startServiceWith(t *testing.T, prepare func(dir string, st *filestore.Store), opts ...admin.Option) *service {
 	t.Helper()
 	dir := shortDir(t)
 	t.Setenv("GROUPWARE_DATA_DIR", dir)
@@ -112,7 +114,7 @@ func startServiceWith(t *testing.T, prepare func(dir string, st *filestore.Store
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- admin.Serve(ctx, l, reg, discardLogger()) }()
+	go func() { done <- admin.Serve(ctx, l, reg, discardLogger(), opts...) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {
@@ -608,4 +610,84 @@ func TestListEscapesControlCharacters(t *testing.T) {
 	if got := out.String(); strings.ContainsAny(got, "\x1b\x07\t") || strings.Count(got, "\n") != 2 {
 		t.Errorf("unescaped output: %q", got)
 	}
+}
+
+// colleagueBook seeds the stored colleague book with n cards.
+func colleagueBook(t *testing.T, st *filestore.Store, n int) {
+	t.Helper()
+	ref := store.CollectionRef{Owner: colleagues.Owner, Kind: store.KindAddressBook, Name: colleagues.CollectionName}
+	if _, err := st.CreateCollection(context.Background(), ref, store.Props{DisplayName: "Colleagues"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		card := "BEGIN:VCARD\r\nVERSION:3.0\r\nUID:u\r\nFN:U\r\nN:U;;;;\r\nEND:VCARD\r\n"
+		if _, err := st.PutObject(context.Background(), ref, fmt.Sprintf("u%d.vcf", i), []byte(card), store.PutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestAdminColleaguesPurge(t *testing.T) {
+	var st *filestore.Store
+	start := func(enabled bool) *service {
+		return startServiceWith(t, func(_ string, s *filestore.Store) {
+			st = s
+			colleagueBook(t, s, 3)
+		}, admin.WithColleagues(lazyPurger{enabled: enabled, st: func() store.Store { return st }}))
+	}
+	bookExists := func() bool {
+		_, err := st.GetCollection(context.Background(),
+			store.CollectionRef{Owner: colleagues.Owner, Kind: store.KindAddressBook, Name: colleagues.CollectionName})
+		return err == nil
+	}
+
+	t.Run("enabled refuses", func(t *testing.T) {
+		start(true)
+		code, stdout, stderr := runMain(t, "admin", "colleagues", "purge", "--yes")
+		if code != 1 || stdout != "" || !strings.Contains(stderr, "GROUPWARE_COLLEAGUES_ENABLED=false") {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		if !bookExists() {
+			t.Fatal("the book was deleted")
+		}
+	})
+	t.Run("dry run counts and keeps", func(t *testing.T) {
+		start(false)
+		code, stdout, stderr := runMain(t, "admin", "colleagues", "purge")
+		want := "would purge the colleague book: 3 cards\nadd --yes to delete this data; it cannot be undone\n"
+		if code != 1 || stdout != want || stderr != "" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		if !bookExists() {
+			t.Fatal("a dry run deleted the book")
+		}
+	})
+	t.Run("yes deletes", func(t *testing.T) {
+		start(false)
+		code, stdout, stderr := runMain(t, "admin", "colleagues", "purge", "--yes")
+		if code != 0 || stdout != "purged the colleague book (3 cards)\n" || stderr != "" {
+			t.Fatalf("exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		}
+		if bookExists() {
+			t.Fatal("the book is still there")
+		}
+	})
+	t.Run("usage", func(t *testing.T) {
+		if code, _, _ := runMain(t, "admin", "colleagues", "list"); code != 2 {
+			t.Fatalf("exit %d, want 2", code)
+		}
+	})
+}
+
+// lazyPurger is colleagues.Purger over a store that is only known once the
+// service fixture has opened it.
+type lazyPurger struct {
+	enabled bool
+	st      func() store.Store
+}
+
+func (l lazyPurger) Enabled() bool { return l.enabled }
+
+func (l lazyPurger) Purge(ctx context.Context, dryRun bool) (int, error) {
+	return colleagues.NewPurger(l.st(), l.enabled).Purge(ctx, dryRun)
 }

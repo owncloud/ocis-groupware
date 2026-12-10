@@ -505,3 +505,198 @@ func TestDebugAddr(t *testing.T) {
 		t.Errorf("empty yaml: %q, %v", cfg.DebugAddr, err)
 	}
 }
+
+func TestColleagueDefaults(t *testing.T) {
+	cfg := Default()
+	if !cfg.Colleagues.Enabled || !cfg.Colleagues.Email {
+		t.Errorf("Enabled/Email = %v/%v, want true/true", cfg.Colleagues.Enabled, cfg.Colleagues.Email)
+	}
+	if cfg.Colleagues.SyncInterval != 15*time.Minute {
+		t.Errorf("SyncInterval = %v, want 15m", cfg.Colleagues.SyncInterval)
+	}
+	want := LDAP{
+		BindDN:               "uid=reva,ou=sysusers,o=libregraph-idm",
+		UserBaseDN:           "ou=users,o=libregraph-idm",
+		UserScope:            "sub",
+		UserObjectClass:      "inetOrgPerson",
+		UserIDAttribute:      "owncloudUUID",
+		UsernameAttribute:    "uid",
+		DisplayNameAttribute: "displayName",
+		MailAttribute:        "mail",
+		UserTypeAttribute:    "ownCloudUserType",
+		DisableUserMechanism: "attribute",
+		UserEnabledAttribute: "ownCloudUserEnabled",
+		DisabledUsersGroupDN: "cn=DisabledUsersGroup,ou=groups,o=libregraph-idm",
+	}
+	if !reflect.DeepEqual(cfg.LDAP, want) {
+		t.Errorf("LDAP = %+v, want %+v", cfg.LDAP, want)
+	}
+}
+
+func TestLDAPEnvFallsBackToOCIS(t *testing.T) {
+	t.Setenv("OCIS_LDAP_URI", "ldaps://idm:9235")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LDAP.URI != "ldaps://idm:9235" {
+		t.Errorf("URI = %q, want the OCIS_ value", cfg.LDAP.URI)
+	}
+	t.Setenv("GROUPWARE_LDAP_URI", "ldaps://a")
+	cfg, err = Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LDAP.URI != "ldaps://a" {
+		t.Errorf("URI = %q, want the GROUPWARE_ value", cfg.LDAP.URI)
+	}
+}
+
+func TestLDAPOtherSettingsFromEnv(t *testing.T) {
+	t.Setenv("OCIS_LDAP_INSECURE", "true")
+	t.Setenv("OCIS_LDAP_USER_SCHEMA_ID_IS_OCTETSTRING", "true")
+	t.Setenv("GROUPWARE_MULTI_INSTANCE_ENABLED", "true")
+	t.Setenv("OCIS_MULTI_INSTANCE_INSTANCEID", "inst1")
+	t.Setenv("OCIS_LDAP_USER_MEMBER_ATTRIBUTE", "memberOf")
+	t.Setenv("GROUPWARE_LDAP_BIND_PASSWORD", "secret")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := cfg.LDAP
+	if !l.Insecure || !l.UserIDIsOctetString || !l.MultiInstance ||
+		l.InstanceID != "inst1" || l.UserMemberAttribute != "memberOf" || l.BindPassword != "secret" {
+		t.Errorf("LDAP = %+v", l)
+	}
+}
+
+func TestLDAPBindNeverFallsBack(t *testing.T) {
+	t.Setenv("OCIS_LDAP_BIND_DN", "uid=libregraph,ou=sysusers,o=libregraph-idm")
+	t.Setenv("OCIS_LDAP_BIND_PASSWORD", "x")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LDAP.BindDN != "uid=reva,ou=sysusers,o=libregraph-idm" || cfg.LDAP.BindPassword != "" {
+		t.Errorf("bind = %q/%q, OCIS_ values must be ignored", cfg.LDAP.BindDN, cfg.LDAP.BindPassword)
+	}
+}
+
+func TestColleagueSyncIntervalMinimum(t *testing.T) {
+	t.Setenv("GROUPWARE_OIDC_ISSUER", "https://ocis.example")
+	t.Setenv("GROUPWARE_DATA_DIR", t.TempDir())
+	t.Setenv("GROUPWARE_COLLEAGUES_SYNC_INTERVAL", "30s")
+	cfg, err := Load("")
+	if err == nil {
+		err = cfg.Validate()
+	}
+	if err == nil || !strings.Contains(err.Error(), "colleagues_sync_interval") {
+		t.Fatalf("err = %v, want one naming colleagues_sync_interval", err)
+	}
+}
+
+func TestColleagueSettingsFromEnvAndYAML(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "g.yaml")
+	y := "colleagues_enabled: false\ncolleagues_sync_interval: 5m\nldap:\n  uri: ldaps://y\n  user_base_dn: ou=x\n"
+	if err := os.WriteFile(path, []byte(y), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GROUPWARE_COLLEAGUES_EMAIL", "false")
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Colleagues.Enabled || cfg.Colleagues.Email || cfg.Colleagues.SyncInterval != 5*time.Minute ||
+		cfg.LDAP.URI != "ldaps://y" || cfg.LDAP.UserBaseDN != "ou=x" || cfg.LDAP.UserScope != "sub" {
+		t.Errorf("cfg = %+v", cfg)
+	}
+}
+
+func TestDisableUserMechanismValues(t *testing.T) {
+	t.Setenv("GROUPWARE_LDAP_URI", "ldaps://idm:9235")
+	t.Setenv("GROUPWARE_LDAP_BIND_PASSWORD", "p")
+	for _, v := range []string{"none", "attribute", "group"} {
+		t.Run(v, func(t *testing.T) {
+			t.Setenv("GROUPWARE_LDAP_DISABLE_USER_MECHANISM", v)
+			if _, err := Load(""); err != nil {
+				t.Errorf("%s: %v", v, err)
+			}
+		})
+	}
+	t.Setenv("OCIS_LDAP_DISABLE_USER_MECHANISM", "other")
+	if _, err := Load(""); err == nil {
+		t.Error("other: want an error")
+	}
+}
+
+func TestDefaultColleagueBookIsOffWithoutURI(t *testing.T) {
+	t.Setenv("GROUPWARE_OIDC_ISSUER", "https://ocis.example")
+	t.Setenv("GROUPWARE_DATA_DIR", t.TempDir())
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LDAP.URI != "" {
+		t.Errorf("default URI = %q, want empty", cfg.LDAP.URI)
+	}
+}
+
+func TestEmptyGroupwareLDAPEnvFallsBackToOCIS(t *testing.T) {
+	t.Setenv("GROUPWARE_LDAP_URI", "")
+	t.Setenv("OCIS_LDAP_URI", "ldaps://idm:9235")
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.LDAP.URI != "ldaps://idm:9235" {
+		t.Errorf("URI = %q, want the OCIS_ value", cfg.LDAP.URI)
+	}
+}
+
+func TestLDAPSettingsNotValidatedWhileBookIsOff(t *testing.T) {
+	t.Setenv("OCIS_LDAP_DISABLE_USER_MECHANISM", "other")
+	if _, err := Load(""); err != nil {
+		t.Errorf("no URI: %v", err)
+	}
+	t.Setenv("GROUPWARE_COLLEAGUES_ENABLED", "false")
+	t.Setenv("GROUPWARE_LDAP_URI", "ldaps://x")
+	if _, err := Load(""); err != nil {
+		t.Errorf("disabled: %v", err)
+	}
+	t.Setenv("GROUPWARE_COLLEAGUES_ENABLED", "true")
+	t.Setenv("GROUPWARE_LDAP_BIND_PASSWORD", "p")
+	if _, err := Load(""); err == nil {
+		t.Error("enabled with URI: want an error")
+	}
+}
+
+func TestColleaguesActiveNeedsURIAndPassword(t *testing.T) {
+	for _, tc := range []struct {
+		enabled   bool
+		uri, pass string
+		want      bool
+	}{
+		{true, "ldaps://x", "p", true},
+		{false, "ldaps://x", "p", false},
+		{true, "", "p", false},
+		{true, "ldaps://x", "", false},
+	} {
+		cfg := Default()
+		cfg.Colleagues.Enabled, cfg.LDAP.URI, cfg.LDAP.BindPassword = tc.enabled, tc.uri, tc.pass
+		if got := cfg.ColleaguesActive(); got != tc.want {
+			t.Errorf("%+v: ColleaguesActive = %v, want %v", tc, got, tc.want)
+		}
+	}
+}
+
+func TestLDAPSettingsNotValidatedWithoutPassword(t *testing.T) {
+	t.Setenv("GROUPWARE_LDAP_URI", "ldaps://x")
+	t.Setenv("OCIS_LDAP_DISABLE_USER_MECHANISM", "other")
+	if _, err := Load(""); err != nil {
+		t.Errorf("URI but no password: %v", err)
+	}
+	t.Setenv("GROUPWARE_LDAP_BIND_PASSWORD", "p")
+	if _, err := Load(""); err == nil {
+		t.Error("URI and password: want an error")
+	}
+}

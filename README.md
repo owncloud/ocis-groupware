@@ -40,6 +40,30 @@ setting and a test keeps that list complete.
 | `GROUPWARE_AUTH_MAX_FAILURES` | `auth_max_failures` | Optional integer, default `10`. How many failed app password sign-ins of one user from one address are allowed within the window (see "Limiting failed sign-ins") |
 | `GROUPWARE_AUTH_FAILURE_WINDOW` | `auth_failure_window` | Optional Go duration, default `15m`. How long failed sign-ins count, and so how long a block lasts |
 | `GROUPWARE_TRUSTED_PROXIES` | `trusted_proxies` | Optional. Comma-separated addresses and networks (`10.0.0.0/8,192.168.1.5`) of the reverse proxies in front of the service. In YAML, a list. Only they are believed when they send `X-Forwarded-For`. Empty by default |
+| `GROUPWARE_COLLEAGUES_ENABLED` | `colleagues_enabled` | Serve the read-only Colleagues address book, filled from the oCIS user directory. `false` turns it off. Default `true` |
+| `GROUPWARE_COLLEAGUES_EMAIL` | `colleagues_email` | Put each user's e-mail address on their card. This shows every user's address to every user, regardless of the oCIS setting `GRAPH_SHOW_USER_EMAIL_IN_RESULTS`. Default `true` |
+| `GROUPWARE_COLLEAGUES_SYNC_INTERVAL` | `colleagues_sync_interval` | Go duration between directory reads. At least `1m`. Default `15m` |
+| `GROUPWARE_LDAP_URI` | `ldap.uri` | The LDAP server of the oCIS user directory. Falls back to `OCIS_LDAP_URI`. Default empty, which turns the book off. Set it explicitly when the service runs next to a single-binary oCIS |
+| `GROUPWARE_LDAP_CACERT` | `ldap.cacert` | PEM file with the CA that signed the server certificate. Falls back to `OCIS_LDAP_CACERT`. Default none |
+| `GROUPWARE_LDAP_INSECURE` | `ldap.insecure` | Skip TLS certificate verification. Falls back to `OCIS_LDAP_INSECURE`. Default `false` |
+| `GROUPWARE_LDAP_BIND_DN` | `ldap.bind_dn` | The account the sync binds as. Never read from `OCIS_LDAP_BIND_DN`. The sync refuses to run as `uid=libregraph,ou=sysusers,o=libregraph-idm`. Default `uid=reva,ou=sysusers,o=libregraph-idm` |
+| `GROUPWARE_LDAP_BIND_PASSWORD` | `ldap.bind_password` | The password of that account. Never read from `OCIS_LDAP_BIND_PASSWORD`. Without it the book is off. Default none |
+| `GROUPWARE_LDAP_USER_BASE_DN` | `ldap.user_base_dn` | Where the search for users starts. Falls back to `OCIS_LDAP_USER_BASE_DN`. Default `ou=users,o=libregraph-idm` |
+| `GROUPWARE_LDAP_USER_SCOPE` | `ldap.user_scope` | Search scope, `sub`, `one` or `base`. Falls back to `OCIS_LDAP_USER_SCOPE`. Default `sub` |
+| `GROUPWARE_LDAP_USER_FILTER` | `ldap.user_filter` | Extra LDAP filter that users must match. Falls back to `OCIS_LDAP_USER_FILTER`. Default empty |
+| `GROUPWARE_LDAP_USER_OBJECTCLASS` | `ldap.user_object_class` | Object class of user entries. Falls back to `OCIS_LDAP_USER_OBJECTCLASS`. Default `inetOrgPerson` |
+| `GROUPWARE_LDAP_USER_SCHEMA_ID` | `ldap.user_id_attribute` | Attribute with the oCIS user id. Falls back to `OCIS_LDAP_USER_SCHEMA_ID`. Default `owncloudUUID` |
+| `GROUPWARE_LDAP_USER_SCHEMA_ID_IS_OCTETSTRING` | `ldap.user_id_is_octet_string` | The id attribute holds a binary UUID, as in Active Directory. Falls back to `OCIS_LDAP_USER_SCHEMA_ID_IS_OCTETSTRING`. Default `false` |
+| `GROUPWARE_LDAP_USER_SCHEMA_USERNAME` | `ldap.username_attribute` | Attribute with the user name. Falls back to `OCIS_LDAP_USER_SCHEMA_USERNAME`. Default `uid` |
+| `GROUPWARE_LDAP_USER_SCHEMA_DISPLAYNAME` | `ldap.display_name_attribute` | Attribute with the display name. Falls back to `OCIS_LDAP_USER_SCHEMA_DISPLAYNAME`. Default `displayName` |
+| `GROUPWARE_LDAP_USER_SCHEMA_MAIL` | `ldap.mail_attribute` | Attribute with the e-mail address. Falls back to `OCIS_LDAP_USER_SCHEMA_MAIL`. Default `mail` |
+| `GROUPWARE_LDAP_USER_SCHEMA_USER_TYPE` | `ldap.user_type_attribute` | Attribute with the user type. Only `Member` is listed; an entry without it counts as `Member`. Falls back to `OCIS_LDAP_USER_SCHEMA_USER_TYPE`. Default `ownCloudUserType` |
+| `GROUPWARE_LDAP_DISABLE_USER_MECHANISM` | `ldap.disable_user_mechanism` | How the directory marks disabled users: `none`, `attribute` or `group`. Other values are refused. Falls back to `OCIS_LDAP_DISABLE_USER_MECHANISM`. Default `attribute` |
+| `GROUPWARE_LDAP_USER_ENABLED_ATTRIBUTE` | `ldap.user_enabled_attribute` | Attribute that says whether a user is enabled, for the `attribute` mechanism. Falls back to `OCIS_LDAP_USER_ENABLED_ATTRIBUTE`. Default `ownCloudUserEnabled` |
+| `GROUPWARE_LDAP_DISABLED_USERS_GROUP_DN` | `ldap.disabled_users_group_dn` | Group whose members are disabled, for the `group` mechanism. Falls back to `OCIS_LDAP_DISABLED_USERS_GROUP_DN`. Default `cn=DisabledUsersGroup,ou=groups,o=libregraph-idm` |
+| `GROUPWARE_LDAP_USER_MEMBER_ATTRIBUTE` | `ldap.user_member_attribute` | Attribute that signals a user is a member of an instance, for a multi-instance directory. Falls back to `OCIS_LDAP_USER_MEMBER_ATTRIBUTE`. Default empty |
+| `GROUPWARE_MULTI_INSTANCE_ENABLED` | `ldap.multi_instance` | The directory serves several oCIS instances. Falls back to `OCIS_MULTI_INSTANCE_ENABLED`. Default `false` |
+| `GROUPWARE_MULTI_INSTANCE_INSTANCEID` | `ldap.instance_id` | Id of this instance in a multi-instance directory. Falls back to `OCIS_MULTI_INSTANCE_INSTANCEID`. Default empty |
 
 ## Data directory
 
